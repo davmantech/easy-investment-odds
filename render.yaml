@@ -3,7 +3,7 @@ services:
   - type: web
     name: easy-investment-odds
     runtime: node
-    plan: starter            # always-on; the free plan goes to sleep and would miss alerts
+    plan: 0.5c-512mb       # small always-on server (0.5 CPU, 512 MB); the free plan sleeps and would miss alerts
     region: singapore        # closest Render region to Adelaide
     buildCommand: npm install --omit=dev
     startCommand: node server.js

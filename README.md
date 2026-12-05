@@ -39,7 +39,7 @@ Create an **empty private repository** called `easy-investment-odds` on github.c
 ### 3. Host it on Render (always on)
 1. Sign up at render.com with your GitHub account.
 2. Click **New → Blueprint** and pick the `easy-investment-odds` repository. Render reads `render.yaml` and sets up:
-   - one always-on **Starter** web service in the Singapore region
+   - one small always-on web service (0.5 CPU, 512 MB) in the Singapore region
    - a 1 GB disk for your settings and trade history
 3. Fill in these values when asked:
 
