@@ -27,13 +27,14 @@ const settings = Object.assign({}, EIOCore.DEFAULT_SETTINGS, saved.settings || {
 if ('stopAtTarget' in settings) { if (!saved.settings || saved.settings.afterTarget === undefined) settings.afterTarget = settings.stopAtTarget ? 'stop' : 'continue'; delete settings.stopAtTarget; }
 const st = { data: {}, ai: saved.ai || {}, groups: saved.groups || [], alerts: saved.alerts || [], last: saved.last || {}, lastAlert: saved.lastAlert || {},
   cash: saved.cash || [], lastTxn: saved.lastTxn ?? null, dayStartAt: saved.dayStartAt || 0,
+  sweep: saved.sweep || null,
   subs: saved.subs || [], targetsHit: saved.targetsHit || {}, pausedUntil: saved.pausedUntil || 0, summaryDay: saved.summaryDay || null, dayKey: saved.dayKey || null, dayStart: saved.dayStart ?? null, account: null, fxUSD: null, lastUpdate: 0, lastBars: 0, errors: [] };
 const secret = saved.secret || crypto.randomBytes(32).toString('hex');
 let vapid = saved.vapid || null;
 if (webpush) { if (!vapid) vapid = webpush.generateVAPIDKeys(); webpush.setVapidDetails('mailto:' + (process.env.CONTACT_EMAIL || 'owner@example.com'), vapid.publicKey, vapid.privateKey); }
 let saveT = null;
 function save() { clearTimeout(saveT); saveT = setTimeout(() => {
-  const o = { acctKey: ACCT_KEY, cash: st.cash.slice(-500), lastTxn: st.lastTxn, dayStartAt: st.dayStartAt, targetsHit: st.targetsHit, settings, pausedUntil: st.pausedUntil, summaryDay: st.summaryDay, ai: st.ai, groups: st.groups.slice(-200), alerts: st.alerts.slice(0, 100), last: st.last, lastAlert: st.lastAlert, subs: st.subs, dayKey: st.dayKey, dayStart: st.dayStart, secret, vapid };
+  const o = { sweep: st.sweep, acctKey: ACCT_KEY, cash: st.cash.slice(-500), lastTxn: st.lastTxn, dayStartAt: st.dayStartAt, targetsHit: st.targetsHit, settings, pausedUntil: st.pausedUntil, summaryDay: st.summaryDay, ai: st.ai, groups: st.groups.slice(-200), alerts: st.alerts.slice(0, 100), last: st.last, lastAlert: st.lastAlert, subs: st.subs, dayKey: st.dayKey, dayStart: st.dayStart, secret, vapid };
   fs.writeFile(FILE + '.tmp', JSON.stringify(o), e => { if (!e) fs.rename(FILE + '.tmp', FILE, () => {}); });
 }, 300); }
 save();
@@ -56,7 +57,7 @@ async function notify(title, body, opt = {}) {
   st.alerts.unshift({ t: Date.now(), title, body, sym: opt.sym || null, kind: opt.kind || 'info', dir: opt.dir || 0 });
   st.alerts = st.alerts.slice(0, 100); save(); log('ALERT', title, '|', body);
   if (!webpush || opt.silent) return;
-  const payload = JSON.stringify({ title: (MOCK ? '[SIMULATED] ' : '') + title, body, tag: (opt.sym || '') + (opt.kind || ''), url: opt.sym ? '/#' + opt.sym : '/' });
+  const payload = JSON.stringify({ title: (MOCK ? '[SIMULATED] ' : '') + title, body, tag: (opt.sym || '') + (opt.kind || ''), url: opt.url || (opt.sym ? '/#' + opt.sym : '/') });
   for (const s of [...st.subs]) {
     try { await webpush.sendNotification(s, payload, { TTL: 3600 }); }
     catch (e) { if (e.statusCode === 404 || e.statusCode === 410) { st.subs = st.subs.filter(x => x.endpoint !== s.endpoint); save(); } else log('push failed', e.statusCode || e.message); }
@@ -277,13 +278,25 @@ function statementText(title, s, target) {
   if (!s.n) return `${title}: no trades finished.`;
   return `${title}: ${s.n} trade${s.n > 1 ? 's' : ''}, ${s.wins} won (${Math.round(s.winRate * 100)}%), total ${s.pl >= 0 ? '+' : ''}${core.money(s.pl)}. Best ${s.best >= 0 ? '+' : ''}${core.money(s.best)}, worst ${core.money(s.worst)}.${target ? ` Target ${core.money(target)}: ${s.pl >= target ? 'reached' : `${Math.max(0, Math.round(s.pl / target * 100))}% of the way`}.` : ''}`;
 }
+// Weekly "pay yourself" reminder: the app never moves money; it tells you how much your rule says to withdraw.
+async function payYourself(now) {
+  if (!settings.sweepOn) return; const wk = weekOf(now - 7 * 864e5);
+  if (st.sweep && st.sweep.week === wk) return;
+  const s = stats(closedIn('week', wk)), amt = s.pl > 0 ? Math.floor(s.pl * settings.sweepPct / 100) : 0;
+  st.sweep = { week: wk, pl: s.pl, amount: amt, at: now }; save();
+  if (amt > 0) await notify(`Pay yourself: withdraw ${core.money(amt)}`, `Last week's trading profit was +${core.money(s.pl)}. Your rule is to withdraw ${settings.sweepPct}%, which is ${core.money(amt)}. Tap to open OANDA and request the withdrawal; the app records it automatically.`, { kind: 'sweep', url: 'https://hub.oanda.com/', dir: 1 });
+  else await notify('No withdrawal this week', `Last week's trading result was ${s.pl >= 0 ? '+' : ''}${core.money(s.pl)}, so there is no profit to withdraw. Your rule will check again next Monday.`, { kind: 'sweep', silent: true });
+}
 async function dailySummary() {
   const now = Date.now(), h = +new Date(now).toLocaleString('en-US', { timeZone: settings.tz, hour: 'numeric', hourCycle: 'h23' }) % 24;
-  if (settings.summaryHour < 0 || h !== settings.summaryHour || st.summaryDay === localDay()) return;
+  const hour = settings.summaryHour < 0 ? 7 : settings.summaryHour;
+  if (h !== hour || st.summaryDay === localDay()) return;
   st.summaryDay = localDay(); save();
+  if (settings.summaryHour < 0) { const wd0 = new Date(now).toLocaleDateString('en-US', { timeZone: settings.tz, weekday: 'short' }); if (wd0 === 'Mon') await payYourself(now); return; }
   const y = now - 24 * 36e5, a = st.account, open = core.groups().length;
   await notify('Daily statement', `${statementText('Yesterday', stats(closedIn('day', dayOf(y))), settings.targetDay)}${cashText('day', dayOf(y))} ${open ? `${open} trade${open > 1 ? 's' : ''} still open.` : 'Nothing open.'} Balance ${core.money(a ? a.balance : null)}.`, { kind: 'summary' });
   const wd = new Date(now).toLocaleDateString('en-US', { timeZone: settings.tz, weekday: 'short' });
+  if (wd === 'Mon') await payYourself(now);
   if (settings.weeklyReport && wd === 'Mon') await notify('Weekly statement', statementText('Last week', stats(closedIn('week', weekOf(now - 7 * 864e5))), settings.targetWeek) + cashText('week', weekOf(now - 7 * 864e5)), { kind: 'summary' });
   if (settings.monthlyReport && dayOf(now).endsWith('-01')) { const lm = now - 2 * 864e5; await notify('Monthly statement', statementText(`Last month (${monthOf(lm)})`, stats(closedIn('month', monthOf(lm))), settings.targetMonth) + cashText('month', monthOf(lm)), { kind: 'summary' }); }
 }
@@ -358,7 +371,10 @@ function stateJSON() {
   });
   const acct = st.account ? { ...st.account, dayPL: core.todayPL(), locked: core.locked(), limitLeft: st.account.balance * settings.dayLimit / 100 + core.todayPL() } : null;
   const auto = { on: settings.autoTrade && !LIVE, today: autoToday(), pausedUntil: st.pausedUntil > Date.now() ? st.pausedUntil : 0, streak: lossStreak(), targetRest: targetPause(), reduced: settings.afterTarget !== 'stop' && settings.afterTarget !== 'continue' ? targetReached() : null };
-  return { plan: targetPlan(), perf: performance(), auto, mock: MOCK, live: LIVE, news: !!process.env.ANTHROPIC_API_KEY, push: !!webpush, settings, account: acct, marketOpen: core.marketOpen(), sessions: core.sessions(), lastUpdate: st.lastUpdate,
+  const wkNow = weekOf(Date.now()), lastWk = weekOf(Date.now() - 7 * 864e5), sw = stats(closedIn('week', wkNow));
+  const sweep = { on: settings.sweepOn, pct: settings.sweepPct, last: st.sweep, thisWeekPL: sw.pl, projected: sw.pl > 0 ? Math.floor(sw.pl * settings.sweepPct / 100) : 0,
+    withdrawnSince: st.sweep ? st.cash.filter(c => c.amount < 0 && c.t >= st.sweep.at).reduce((a, c) => a - c.amount, 0) : 0, lastWeekKey: lastWk };
+  return { sweep, plan: targetPlan(), perf: performance(), auto, mock: MOCK, live: LIVE, news: !!process.env.ANTHROPIC_API_KEY, push: !!webpush, settings, account: acct, marketOpen: core.marketOpen(), sessions: core.sessions(), lastUpdate: st.lastUpdate,
     markets, groups: core.groups(), history: st.groups.filter(g => g.closed).slice(-20).reverse(), alerts: st.alerts.slice(0, 50), errors: st.errors.slice(0, 5), known: Object.keys(EIOCore.KNOWN).map(k => ({ sym: k, name: EIOCore.KNOWN[k].name })) };
 }
 
@@ -404,6 +420,7 @@ const server = http.createServer(async (req, res) => {
         settings.maxPerDay = Math.round(num(b.maxPerDay, 1, 20, settings.maxPerDay)); settings.lossPause = Math.round(num(b.lossPause, 0, 10, settings.lossPause));
         settings.targetDay = num(b.targetDay, 0, 1e7, settings.targetDay); settings.targetWeek = num(b.targetWeek, 0, 1e7, settings.targetWeek); settings.targetMonth = num(b.targetMonth, 0, 1e7, settings.targetMonth);
         if (b.smartSize !== undefined) settings.smartSize = !!b.smartSize;
+        if (b.sweepOn !== undefined) settings.sweepOn = !!b.sweepOn; settings.sweepPct = Math.round(num(b.sweepPct, 5, 100, settings.sweepPct));
         if (['continue', 'stop', 'halfTP', 'halfBoth'].includes(b.afterTarget)) settings.afterTarget = b.afterTarget; if (b.weeklyReport !== undefined) settings.weeklyReport = !!b.weeklyReport; if (b.monthlyReport !== undefined) settings.monthlyReport = !!b.monthlyReport;
         settings.goodSessions = b.goodSessions !== undefined ? !!b.goodSessions : settings.goodSessions; settings.summaryHour = Math.round(num(b.summaryHour, -1, 23, settings.summaryHour));
         if (b.resume) st.pausedUntil = 0;
@@ -411,6 +428,7 @@ const server = http.createServer(async (req, res) => {
         if (typeof b.tz === 'string' && b.tz.length < 60) { try { new Intl.DateTimeFormat('en', { timeZone: b.tz }); settings.tz = b.tz; } catch (e) {} }
         save(); tick(true); return send(res, 200, { ok: true, settings });
       }
+      if (p === '/api/mock-sweep' && MOCK) { st.sweep = null; if (b.fakePL) st.groups.push({ id: 'fake', sym: 'XAU_USD', dir: 1, closed: true, closedAt: Date.now(), openedAt: Date.now(), pl: +b.fakePL, flags: {}, tradeIds: [] }); const g = st.groups.filter(x => x.closed); for (const x of g) x.closedAt -= 7 * 864e5; await payYourself(Date.now()); return send(res, 200, { ok: true, sweep: st.sweep }); }
       if (p === '/api/mock-transfer' && MOCK) { broker.mockTransfer(+b.amount || 0); await tick(); return send(res, 200, { ok: true }); }
       if (p === '/api/push/key') return send(res, 200, { key: vapid ? vapid.publicKey : null });
       if (p === '/api/push/subscribe') { if (b.sub && b.sub.endpoint && !st.subs.some(s => s.endpoint === b.sub.endpoint)) { st.subs.push(b.sub); save(); } await notify('Alerts are on', 'You will get a notification here for strong setups and for anything that happens to your trades.', { kind: 'info' }); return send(res, 200, { ok: true }); }

@@ -22,7 +22,7 @@ const KNOWN={
  'NZD_USD':{name:'Kiwi dollar / US dollar',unit:'Kiwi dollars',base:.59,vol:.0005,fx:1}};
 const DEFAULT_SETTINGS={tz:'Australia/Adelaide',risk:1,dayLimit:3,maxOpen:2,alertRank:2,autoTrade:false,confirm:true,
  maxPerDay:4,lossPause:2,goodSessions:true,summaryHour:7,
- targetDay:0,targetWeek:0,targetMonth:0,afterTarget:'stop',smartSize:true,weeklyReport:true,monthlyReport:true,
+ targetDay:0,targetWeek:0,targetMonth:0,afterTarget:'stop',smartSize:true,sweepOn:true,sweepPct:50,weeklyReport:true,monthlyReport:true,
  watch:['XAU_USD','WTICO_USD','EUR_USD','GBP_USD','USD_JPY','AUD_USD']};
 
 function EIOCore(env){
