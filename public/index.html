@@ -155,6 +155,17 @@ footer{padding:16px max(3vw,14px) 40px;max-width:1440px;margin:0 auto;font-size:
  <div class="card"><h3>Alerts</h3><ul class="alist" id="alerts"></ul></div>
  <div class="card"><h3>Finished trades</h3><div id="history"></div></div>
 </section>
+<style>
+.perf{max-width:1440px;margin:0 auto;padding:0 max(3vw,14px) 16px}
+.ptiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin-top:4px}
+.pt{background:var(--bg);border-radius:12px;padding:14px}.pt .lab{font-size:13px;color:var(--mute)}
+.pt b.big{display:block;font-family:"Inter Tight",Inter,sans-serif;font-size:26px;margin:2px 0}
+.pt .ln{font-size:13px;display:flex;justify-content:space-between;gap:8px}
+.bar{height:8px;border-radius:4px;background:var(--steel);overflow:hidden;margin-top:8px}.bar i{display:block;height:100%;background:var(--up)}
+.pt a{color:var(--accent);font-size:13px}
+</style>
+<section class="perf"><div class="card"><div class="row" style="justify-content:space-between"><h3 style="margin:0">Profit &amp; loss</h3><button id="bTargets" style="min-height:38px">Set targets</button></div><div class="ptiles" id="ptiles"></div>
+<p class="small mute" style="margin:10px 0 0">Trading results only. Deposits and withdrawals made in your OANDA account are listed but never counted as profit or loss. To add or take out money, use the OANDA app or Hub.</p></div></section>
 <footer>Easy Investment Odds reads trend, momentum, volatility, breakouts, support and resistance, time-of-day habits, the US dollar and the news, then replays its own rules over recent weeks to show how often they actually worked. Those are odds, not promises: losing trades will happen, and the stop loss on every trade keeps each loss to the amount you chose. Practise on the practice account first. This is a decision tool, not financial advice.</footer>
 </div>
 
@@ -197,6 +208,17 @@ footer{padding:16px max(3vw,14px) 40px;max-width:1440px;margin:0 auto;font-size:
  </div>
  <label class="help" style="display:flex;gap:8px;align-items:flex-start;margin-top:10px"><input type="checkbox" id="sGood" style="width:auto;min-height:0;margin-top:3px"><span><b style="color:var(--ink)">Only auto-trade in sessions that have worked</b> for that market (Asia, London or New York). If signals on a market have been losing money in the current session, the app waits.</span></label>
  <p class="help" id="sPaused"></p>
+ <h3 id="tHead">Profit targets &amp; statements</h3>
+ <div class="fgrid">
+  <label>Daily profit target<input id="sTD" type="number" step="10" min="0" placeholder="0 = off"></label>
+  <label>Weekly profit target<input id="sTW" type="number" step="10" min="0" placeholder="0 = off"></label>
+  <label>Monthly profit target<input id="sTM" type="number" step="10" min="0" placeholder="0 = off"></label>
+ </div>
+ <label class="help" style="display:block;margin-top:10px"><b style="color:var(--ink);font-size:15px">When a target is reached</b>
+  <select id="sAfter" style="margin-top:6px"><option value="stop">Stop auto-trading for the rest of the period (lock in profits)</option><option value="halfBoth">Keep trading: take-profits 50% closer and half-size trades</option><option value="halfTP">Keep trading: take-profits 50% closer, same trade size</option><option value="continue">Keep trading normally</option></select></label>
+ <p class="help">Closer take-profits are hit more often, but each win is smaller while the stop loss stays where it is, so every trade risks the same to win less. "Half-size" also halves the risk, which makes it the more careful way to keep trading. The app's track record is measured with normal targets.</p>
+ <div class="checks" style="margin-top:8px"><label><input type="checkbox" id="sWR"> Weekly statement every Monday</label><label><input type="checkbox" id="sMR"> Monthly statement on the 1st</label></div>
+ <p class="help">The daily statement arrives at your daily summary time. Targets never change how much the app risks: it will not take bigger trades to catch up to a target.</p>
  <h3>Markets to watch (up to 10)</h3>
  <div class="checks" id="sWatch"></div>
  <h3>Your time zone</h3>
@@ -241,7 +263,7 @@ function renderTop(){const a=D.account;
 function autoLine(){const a=D.auto;if(!a||!a.on)return '';if(a.pausedUntil)return `<p class="warn" style="opacity:1">Auto-trading paused until ${esc(tloc(a.pausedUntil))} after losses in a row.</p>`;return `<p>Auto-trading on · ${a.today} of ${D.settings.maxPerDay} automatic trades used today</p>`}
 function renderAuto(){const b=$('#autobar'),a=D.auto||{},on=!!D.settings.autoTrade;
  if(D.live){b.innerHTML='<span class="small">Auto-trading is off on a live account. You confirm every trade.</span>';return}
- b.innerHTML=`<label class="sw" style="border:0;padding:0;background:none"><input type="checkbox" id="autoSw" role="switch" ${on?'checked':''}><span><b>Auto-trading ${on?'ON':'OFF'}</b><br><span class="small mute">${on?(a.pausedUntil?`Paused until ${esc(tloc(a.pausedUntil))} after losses in a row`:`The app places trades by itself · ${a.today||0} of ${D.settings.maxPerDay} used today`):'Turn on to let the app trade the practice account by itself'}</span></span></label><button id="autoMore">Safety settings</button>`}
+ b.innerHTML=`<label class="sw" style="border:0;padding:0;background:none"><input type="checkbox" id="autoSw" role="switch" ${on?'checked':''}><span><b>Auto-trading ${on?'ON':'OFF'}</b><br><span class="small mute">${on?(a.targetRest?`Resting: ${a.targetRest==='day'?'daily':a.targetRest==='week'?'weekly':'monthly'} profit target reached`:a.reduced?`Target reached: ${D.settings.afterTarget==='halfBoth'?'half-size trades, ':''}take-profits 50% closer`:a.pausedUntil?`Paused until ${esc(tloc(a.pausedUntil))} after losses in a row`:`The app places trades by itself · ${a.today||0} of ${D.settings.maxPerDay} used today`):'Turn on to let the app trade the practice account by itself'}</span></span></label><button id="autoMore">Safety settings</button>`}
 function renderHero(){const c=D.markets.filter(m=>m.plan&&m.plan.go).sort((a,b)=>b.plan.cr-a.plan.cr||Math.abs(b.plan.score)-Math.abs(a.plan.score)),h=$('#hero');
  if(D.account&&D.account.locked){h.innerHTML='<div><div><h2>Done for today</h2><p>You hit your daily loss limit. New trades are paused until tomorrow.</p></div></div>';return}
  if(!c.length){const any=D.markets.some(m=>m.plan);h.innerHTML=`<div><div><h2>${any?'No strong trades right now':'Checking the markets…'}</h2><p>${any?(D.settings.autoTrade?'Auto-trading is on: the app will place the next good trade for you and tell you.':'The app is watching every market and will alert you when a good one appears. Most of the time the right move is to wait.'):'This takes a few seconds.'}</p></div></div>`;return}
@@ -295,7 +317,14 @@ function todHTML(x){const P=x.pat;if(!P||!P.hours.length)return '';const mx=Math
  const ses=P.sessions.map(s=>`<tr><td>${esc(s.k)}</td><td class="r num">${s.n}</td><td class="r num">${Math.round(s.win*100)}%</td><td class="r num ${s.avg>=0?'up':'down'}">${s.avg>=0?'+':''}${s.avg.toFixed(2)}R</td></tr>`).join('');
  return `<div class="card wide"><h3>Time-of-day patterns (your time)</h3><div class="tod">${cols}</div><p class="small mute">Top: average move each hour (solid = consistent, faded = noise). Bottom: how busy it usually is. Outlined = now.</p>
  <div class="grid2"><table class="t small"><thead><tr><th>Hour</th><th>Tendency</th><th>Activity</th></tr></thead><tbody>${next}</tbody></table>${ses?`<table class="t small"><thead><tr><th>Session</th><th class="r">Signals</th><th class="r">Won</th><th class="r">Avg</th></tr></thead><tbody>${ses}</tbody></table>`:''}</div></div>`}
-function renderLower(){$('#alerts').innerHTML=D.alerts.length?D.alerts.map(a=>`<li><b class="${a.dir>0?'up':a.dir<0?'down':''}">${esc(a.title)}</b> <span class="mute small">${esc(tloc(a.t))}</span><br><span class="small">${esc(a.body)}</span></li>`).join(''):'<li class="mute">No alerts yet.</li>';
+function renderPerf(){const P=D.perf;if(!P)return;const L={day:'Today',week:'This week',month:'This month',all:'All time'},T={day:'daily',week:'weekly',month:'monthly'};
+ $('#ptiles').innerHTML=['day','week','month','all'].map(k=>{const x=P[k];const tg=x.target?`<div class="bar" aria-label="Target progress"><i style="width:${Math.max(0,Math.min(100,x.pl/x.target*100))}%"></i></div><div class="ln"><span>${x.hit?'<b class="up">Target reached ✓</b>':`${T[k][0].toUpperCase()+T[k].slice(1)} target ${money(x.target)}`}</span><span class="num">${x.hit?'':Math.max(0,Math.round(x.pl/x.target*100))+'%'}</span></div>`:(k==='all'?'':`<div class="ln mute"><span>No ${T[k]} target set</span></div>`);
+  return `<div class="pt"><div class="lab">${L[k]}</div><b class="big num ${x.pl>0?'up':x.pl<0?'down':''}">${x.pl>=0?'+':''}${money(x.pl)}</b>
+  <div class="ln"><span>${x.n} trade${x.n===1?'':'s'} · ${x.wins} won${x.n?` (${Math.round(x.winRate*100)}%)`:''}</span></div>
+  ${x.n?`<div class="ln mute"><span>Best ${x.best>=0?'+':''}${money(x.best)}</span><span>Worst ${money(x.worst)}</span></div>`:''}
+  ${x.deposits||x.withdrawals?`<div class="ln mute"><span>${x.deposits?'Deposits +'+money(x.deposits):''}</span><span>${x.withdrawals?'Withdrawals '+money(x.withdrawals):''}</span></div>`:''}
+  ${tg}<a href="/api/statement.csv?period=${k}">Download statement</a></div>`}).join('')}
+function renderLower(){renderPerf();$('#alerts').innerHTML=D.alerts.length?D.alerts.map(a=>`<li><b class="${a.dir>0?'up':a.dir<0?'down':''}">${esc(a.title)}</b> <span class="mute small">${esc(tloc(a.t))}</span><br><span class="small">${esc(a.body)}</span></li>`).join(''):'<li class="mute">No alerts yet.</li>';
  const h=D.history;$('#history').innerHTML=h.length?`<table class="t small"><thead><tr><th>Closed</th><th>Market</th><th>Side</th><th class="r">Result</th></tr></thead><tbody>${h.map(g=>`<tr><td>${esc(tloc(g.closedAt))}</td><td>${esc((mk(g.sym)||{name:g.sym}).name)}</td><td>${g.dir>0?'Buy':'Sell'}</td><td class="r num ${g.pl>=0?'up':'down'}">${g.pl>=0?'+':''}${money(g.pl)}</td></tr>`).join('')}</tbody></table>`:'<p class="mute small">No finished trades yet. Results appear here once trades close.</p>'}
 
 /* ---------- chart ---------- */
@@ -381,19 +410,20 @@ $('#bRefresh').onclick=async()=>{$('#bRefresh').disabled=true;try{await api('/ap
 document.addEventListener('keydown',e=>{if(e.key==='Escape'){$('#mConfirm').hidden=true;$('#mSet').hidden=true}});
 
 /* settings */
-$('#bSet').onclick=()=>{const s=D.settings;$('#sRisk').value=s.risk;$('#sDay').value=s.dayLimit;$('#sMax').value=s.maxOpen;$('#sGrade').value=String(s.alertRank);$('#sAuto').checked=s.autoTrade;$('#sAuto').disabled=D.live;$('#sTz').value=s.tz;$('#sPerDay').value=s.maxPerDay;$('#sPause').value=String(s.lossPause);$('#sGood').checked=s.goodSessions;
+$('#bSet').onclick=()=>{const s=D.settings;$('#sRisk').value=s.risk;$('#sDay').value=s.dayLimit;$('#sMax').value=s.maxOpen;$('#sGrade').value=String(s.alertRank);$('#sAuto').checked=s.autoTrade;$('#sAuto').disabled=D.live;$('#sTz').value=s.tz;$('#sTD').value=s.targetDay||'';$('#sTW').value=s.targetWeek||'';$('#sTM').value=s.targetMonth||'';$('#sAfter').value=s.afterTarget||'stop';$('#sWR').checked=s.weeklyReport;$('#sMR').checked=s.monthlyReport;
+ const cur=D.account?D.account.currency:'AUD';for(const [id,t] of [['#sTD','Daily'],['#sTW','Weekly'],['#sTM','Monthly']])$(id).previousSibling.textContent=`${t} profit target (${cur})`;$('#sPerDay').value=s.maxPerDay;$('#sPause').value=String(s.lossPause);$('#sGood').checked=s.goodSessions;
  $('#sSum').innerHTML='<option value="-1">Off</option>'+Array.from({length:24},(_,h)=>`<option value="${h}">${String(h).padStart(2,'0')}:00</option>`).join('');$('#sSum').value=String(s.summaryHour);
  $('#sPaused').innerHTML=D.auto&&D.auto.pausedUntil?`Auto-trading is paused until ${esc(tloc(D.auto.pausedUntil))}. <button id="sResume" type="button" style="min-height:34px">Restart it now</button>`:'';
  $('#sWatch').innerHTML=D.known.map(k=>`<label><input type="checkbox" value="${esc(k.sym)}" ${s.watch.includes(k.sym)?'checked':''}>${esc(k.name)}</label>`).join('');$('#mSet').hidden=false};
 $('#sNo').onclick=()=>{$('#mSet').hidden=true};
 $('#sYes').onclick=async()=>{const w=[...document.querySelectorAll('#sWatch input:checked')].map(i=>i.value);if(w.length>10){say('Pick up to 10 markets.');return}
- try{await api('/api/settings',{risk:$('#sRisk').value,dayLimit:$('#sDay').value,maxOpen:$('#sMax').value,alertRank:$('#sGrade').value,autoTrade:$('#sAuto').checked,maxPerDay:$('#sPerDay').value,lossPause:$('#sPause').value,goodSessions:$('#sGood').checked,summaryHour:$('#sSum').value,watch:w,tz:$('#sTz').value.trim()||'Australia/Adelaide'});$('#mSet').hidden=true;say('Saved.');setTimeout(load,1500)}catch(e){say(e.message)}};
+ try{await api('/api/settings',{risk:$('#sRisk').value,dayLimit:$('#sDay').value,maxOpen:$('#sMax').value,alertRank:$('#sGrade').value,autoTrade:$('#sAuto').checked,targetDay:+$('#sTD').value||0,targetWeek:+$('#sTW').value||0,targetMonth:+$('#sTM').value||0,afterTarget:$('#sAfter').value,weeklyReport:$('#sWR').checked,monthlyReport:$('#sMR').checked,maxPerDay:$('#sPerDay').value,lossPause:$('#sPause').value,goodSessions:$('#sGood').checked,summaryHour:$('#sSum').value,watch:w,tz:$('#sTz').value.trim()||'Australia/Adelaide'});$('#mSet').hidden=true;say('Saved.');setTimeout(load,1500)}catch(e){say(e.message)}};
 $('#mSet').addEventListener('click',async e=>{if(e.target.id!=='sResume')return;try{await api('/api/settings',{...D.settings,resume:true});$('#mSet').hidden=true;say('Auto-trading restarted.');setTimeout(load,1000)}catch(err){say(err.message)}});
 document.addEventListener('change',async e=>{if(e.target.id!=='autoSw')return;const on=e.target.checked;
  if(on&&!confirm2()){e.target.checked=false;return}
  try{await api('/api/settings',{...D.settings,autoTrade:on});D.settings.autoTrade=on;say(on?'Auto-trading is on. The app will trade the practice account by itself and notify you.':'Auto-trading is off. You will get alerts and tap to trade.');renderAuto();setTimeout(load,1200)}catch(err){e.target.checked=!on;say(err.message)}});
 function confirm2(){return true}
-document.addEventListener('click',e=>{if(e.target.id==='autoMore')$('#bSet').click()});
+document.addEventListener('click',e=>{if(e.target.id==='autoMore')$('#bSet').click();if(e.target.id==='bTargets'){$('#bSet').click();setTimeout(()=>$('#tHead').scrollIntoView({block:'start'}),50)}});
 $('#sOut').onclick=async()=>{await api('/api/logout',{}).catch(()=>{});showLogin()};
 
 /* phone alerts */

@@ -25,6 +25,9 @@ A private web app (installable on your phone) that watches gold, oil and the maj
   - **Only trade in sessions that have worked:** if signals on a market have lost money in the current session (Asia, London or New York), the app waits.
   - **Daily summary notification** at a time you choose (default 7:00 am): overnight results, open trades and balance.
   - Skipped trades are listed quietly in the app's Alerts, without buzzing your phone.
+- **Profit & loss statements:** Today, This week, This month and All time in the app, each downloadable as a spreadsheet (CSV). A daily statement arrives at your summary time, a weekly one on Mondays and a monthly one on the 1st.
+- **Profit targets** (daily, weekly, monthly). When one is reached you choose what happens: stop auto-trading for the rest of the period (lock in profits), keep trading with take-profits 50% closer (same size, or half size), or keep trading normally. Targets never make the app take bigger risks.
+- **Deposits and withdrawals** made in your OANDA account are detected, listed on the statements and never counted as profit or loss, so they can't trip the daily loss limit. The app cannot move money; use the OANDA app or Hub for that.
 
 ## Setup (about 20 minutes)
 
