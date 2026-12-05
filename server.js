@@ -1,0 +1,297 @@
+// Easy Investment Odds — hosted server.
+// Watches markets 24/7 using OANDA prices, decides with the shared core, places and manages trades,
+// and sends push notifications. Single user, protected by APP_PASSWORD.
+'use strict';
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const E = require('./public/engine.js');
+const EIOCore = require('./public/core.js');
+const { Oanda, MockOanda } = require('./lib/oanda.js');
+let webpush = null; try { webpush = require('web-push'); } catch (e) { console.warn('web-push not installed: phone notifications disabled'); }
+
+const PORT = +process.env.PORT || 3000;
+const MOCK = process.env.OANDA_MOCK === '1';
+const DATA = process.env.DATA_DIR || path.join(__dirname, 'data');
+const PASSWORD = process.env.APP_PASSWORD || (MOCK ? 'demo' : '');
+const REFRESH_MIN = Math.max(1, +process.env.REFRESH_MINUTES || 2);
+const TICK_MS = MOCK ? (+process.env.MOCK_TICK_MS || 15000) : 60000;
+if (!PASSWORD) { console.error('Set APP_PASSWORD so nobody else can use your trading account.'); process.exit(1); }
+fs.mkdirSync(DATA, { recursive: true });
+
+// ---------- persistence ----------
+const FILE = path.join(DATA, 'state.json');
+const saved = (() => { try { return JSON.parse(fs.readFileSync(FILE, 'utf8')); } catch (e) { return {}; } })();
+const settings = Object.assign({}, EIOCore.DEFAULT_SETTINGS, saved.settings || {});
+const st = { data: {}, ai: saved.ai || {}, groups: saved.groups || [], alerts: saved.alerts || [], last: saved.last || {}, lastAlert: saved.lastAlert || {},
+  subs: saved.subs || [], dayKey: saved.dayKey || null, dayStart: saved.dayStart ?? null, account: null, fxUSD: null, lastUpdate: 0, lastBars: 0, errors: [] };
+const secret = saved.secret || crypto.randomBytes(32).toString('hex');
+let vapid = saved.vapid || null;
+if (webpush) { if (!vapid) vapid = webpush.generateVAPIDKeys(); webpush.setVapidDetails('mailto:' + (process.env.CONTACT_EMAIL || 'owner@example.com'), vapid.publicKey, vapid.privateKey); }
+let saveT = null;
+function save() { clearTimeout(saveT); saveT = setTimeout(() => {
+  const o = { settings, ai: st.ai, groups: st.groups.slice(-200), alerts: st.alerts.slice(0, 100), last: st.last, lastAlert: st.lastAlert, subs: st.subs, dayKey: st.dayKey, dayStart: st.dayStart, secret, vapid };
+  fs.writeFile(FILE + '.tmp', JSON.stringify(o), e => { if (!e) fs.rename(FILE + '.tmp', FILE, () => {}); });
+}, 300); }
+save();
+
+const core = EIOCore({ S: () => settings, st });
+const broker = MOCK ? new MockOanda({ known: EIOCore.KNOWN }) : new Oanda({ token: process.env.OANDA_TOKEN, accountId: process.env.OANDA_ACCOUNT_ID, env: process.env.OANDA_ENV });
+const LIVE = broker.env === 'live';
+const log = (...a) => console.log(new Date().toISOString(), ...a);
+function noteErr(msg) { log('ERROR', msg); st.errors.unshift({ t: Date.now(), msg: String(msg) }); st.errors = st.errors.slice(0, 10); }
+
+// ---------- notifications ----------
+async function notify(title, body, opt = {}) {
+  st.alerts.unshift({ t: Date.now(), title, body, sym: opt.sym || null, kind: opt.kind || 'info', dir: opt.dir || 0 });
+  st.alerts = st.alerts.slice(0, 100); save(); log('ALERT', title, '|', body);
+  if (!webpush) return;
+  const payload = JSON.stringify({ title: (MOCK ? '[SIMULATED] ' : '') + title, body, tag: (opt.sym || '') + (opt.kind || ''), url: opt.sym ? '/#' + opt.sym : '/' });
+  for (const s of [...st.subs]) {
+    try { await webpush.sendNotification(s, payload, { TTL: 3600 }); }
+    catch (e) { if (e.statusCode === 404 || e.statusCode === 410) { st.subs = st.subs.filter(x => x.endpoint !== s.endpoint); save(); } else log('push failed', e.statusCode || e.message); }
+  }
+}
+
+// ---------- account ----------
+function localDay() { return new Date().toLocaleDateString('en-CA', { timeZone: settings.tz }); }
+async function refreshAccount() {
+  const a = await broker.summary();
+  if (st.dayKey !== localDay() || st.dayStart == null) { st.dayKey = localDay(); st.dayStart = a.balance; save(); }
+  st.account = { ...a, dayStart: st.dayStart };
+  const c = a.currency;
+  if (c === 'USD') st.fxUSD = 1;
+  else {
+    const pair = EIOCore.KNOWN[c + '_USD'] || c === 'AUD' || c === 'NZD' || c === 'EUR' || c === 'GBP' ? c + '_USD' : 'USD_' + c;
+    const p = await broker.pricing([pair]); const m = p[pair]?.mid;
+    if (m) st.fxUSD = pair.startsWith('USD_') ? 1 / m : m;
+  }
+}
+
+// ---------- market refresh ----------
+async function refreshMarkets() {
+  const list = settings.watch;
+  let prices = {}; try { prices = await broker.pricing(list); } catch (e) { noteErr('Prices: ' + e.message); }
+  for (const sym of list) {
+    const d = st.data[sym] || (st.data[sym] = {});
+    try {
+      const bars = await broker.candles(sym, 5000);
+      if (bars.length < 900) throw new Error('Not enough price history from the broker');
+      const pr = prices[sym]; d.spread = pr ? pr.spread : null;
+      d.a = E.analyze(bars, { minRank: 2, spread: d.spread || 0 });
+      d.pat = core.patterns(d.a); d.err = null; d.ts = Date.now();
+    } catch (e) { d.err = e.message; noteErr(sym + ': ' + e.message); }
+  }
+  for (const k of Object.keys(st.data)) if (!list.includes(k)) delete st.data[k];
+  core.usdStrength();
+  st.lastBars = Date.now();
+}
+
+// ---------- news research (Claude) ----------
+const researching = {};
+async function research(sym) {
+  const key = process.env.ANTHROPIC_API_KEY; if (!key || researching[sym]) return;
+  researching[sym] = true;
+  const d = st.data[sym], m = core.meta(sym), L = d && d.a && d.a.last;
+  const snap = L ? `Last price ${core.fp(d.a.s.c[d.a.n - 1])}. Technical score ${Math.round(L.score)} on a -100 (strong sell) to +100 (strong buy) scale. RSI ${L.rsi.toFixed(0)}, ADX ${L.adx.toFixed(0)}. 2-day support ${core.fp(L.sup)}, resistance ${core.fp(L.res)}.` : 'No technical snapshot yet.';
+  const prompt = `You are a commodities and currency market analyst preparing an intraday-to-3-day outlook for ${m.name} (${sym.replace('_', '/')}). The current time is ${new Date().toISOString()}.
+Use web search to find the LATEST news (last 48 hours) and the scheduled economic calendar for the next 3 days. Consider whichever apply: US dollar and Treasury real yields, interest-rate differentials and central-bank policy for both currencies of a forex pair, inflation and jobs data, geopolitical risk, central-bank gold buying and ETF flows, OPEC+ decisions, oil inventories, supply disruptions, China demand, speculative positioning and seasonal factors.
+Technical snapshot from the app: ${snap}
+Reply with ONLY a JSON object, no other text:
+{"bias":"bullish"|"bearish"|"neutral","confidence":0-100,"summary":"max 50 words, plain English for a beginner","drivers":["up to 5 short points"],"risks":["up to 3 things that would prove the bias wrong"],"events":[{"name":"","when_utc":"YYYY-MM-DD HH:MM","impact":"high"|"medium"|"low"}]}
+Be honest: use "neutral" and low confidence when the evidence is mixed.`;
+  try {
+    const r = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01' },
+      body: JSON.stringify({ model: process.env.ANTHROPIC_MODEL || 'claude-sonnet-5-5', max_tokens: 3000, tools: [{ type: 'web_search_20250305', name: 'web_search', max_uses: 6 }], messages: [{ role: 'user', content: prompt }] }) });
+    const j = await r.json(); if (!r.ok) throw new Error(j.error?.message || 'HTTP ' + r.status);
+    let text = ''; const src = [];
+    for (const b of j.content || []) { if (b.type === 'text') text += b.text; if (b.type === 'web_search_tool_result' && Array.isArray(b.content)) for (const x of b.content) if (x && /^https:\/\//.test(x.url || '') && !src.some(s => s.url === x.url)) src.push({ url: x.url, title: x.title || x.url }); }
+    const a = text.indexOf('{'), z = text.lastIndexOf('}'); if (a < 0) throw new Error('No usable answer');
+    const o = JSON.parse(text.slice(a, z + 1));
+    st.ai[sym] = { ts: Date.now(), bias: o.bias, confidence: o.confidence, summary: o.summary, drivers: o.drivers || [], risks: o.risks || [], events: o.events || [], sources: src.slice(0, 6) }; save();
+  } catch (e) { noteErr('News check ' + sym + ': ' + e.message); }
+  finally { researching[sym] = false; }
+}
+
+// ---------- placing & managing trades ----------
+let tradeLock = false;
+async function placeTrade(sym, seenEntry, auto) {
+  if (tradeLock) throw new Error('Another trade is being placed. Try again in a moment.');
+  tradeLock = true;
+  try {
+    await refreshAccount();
+    const p = core.decide(sym);
+    if (!p || !p.go) throw new Error(p ? `Not placing: ${p.action}. ${p.sub}` : 'No current plan for this market');
+    if (seenEntry && Math.abs(p.entry - seenEntry) > .3 * p.risk) throw new Error('The price has moved since you looked. Please review the new plan and tap again.');
+    if (core.groups().length >= settings.maxOpen) throw new Error('You already have the maximum number of open trades.');
+    if (core.locked()) throw new Error('Daily loss limit reached. No new trades today.');
+    const m = core.meta(sym), ids = [];
+    const legs = p.half >= 1 ? [[p.half, p.tp1], [p.half, p.tp2]] : [[p.units, p.tp1]];
+    let fill = null;
+    for (const [u, tp] of legs) {
+      try { const r = await broker.marketOrder(sym, p.dir * u, p.sl, tp, `EIO ${p.conf} ${p.dir > 0 ? 'buy' : 'sell'}`); ids.push(r.tradeId); fill = fill ?? r.price; }
+      catch (e) { if (!ids.length) throw e; noteErr('Second half not placed: ' + e.message); }
+    }
+    const g = { id: crypto.randomBytes(6).toString('hex'), sym, dir: p.dir, units: legs.reduce((a, l) => a + l[0], 0), entry: fill ?? p.entry, sl: p.sl, tp1: p.tp1, tp2: legs.length > 1 ? p.tp2 : p.tp1,
+      riskAmt: p.riskAmt, conf: p.conf, tradeIds: ids, openedAt: Date.now(), beMoved: false, closed: false, flags: {}, auto: !!auto, pl: 0 };
+    st.groups.push(g); save();
+    await notify(`${auto ? 'Auto-trade' : 'Trade'} placed: ${p.dir > 0 ? 'BUY' : 'SELL'} ${m.name}`, `${g.units.toLocaleString('en-AU')} ${m.unit} at ${core.fp(g.entry)}. Stop ${core.fp(g.sl, g.entry)}, take profit ${core.fp(g.tp1, g.entry)}${legs.length > 1 ? ' / ' + core.fp(g.tp2, g.entry) : ''}. Most you can lose: about ${core.money(p.riskAmt)}.`, { sym, kind: 'placed', dir: p.dir });
+    return g;
+  } finally { tradeLock = false; }
+}
+async function closeGroup(g, why) {
+  for (const id of g.tradeIds) { try { await broker.closeTrade(id); } catch (e) { if (e.status !== 404) noteErr('Close ' + id + ': ' + e.message); } }
+  g.flags.closedBy = why; save();
+}
+async function manageTrades() {
+  const open = await broker.openTrades(); const openIds = new Set(open.map(t => t.id));
+  for (const g of core.groups()) {
+    const m = core.meta(g.sym), alive = g.tradeIds.filter(id => openIds.has(id));
+    g.live = open.filter(t => g.tradeIds.includes(t.id)).map(t => ({ id: t.id, units: t.units, upl: t.upl, sl: t.sl, tp: t.tp }));
+    // first half finished while the second is still running
+    if (g.tradeIds.length === 2 && alive.length === 1 && alive[0] === g.tradeIds[1] && !g.beMoved) {
+      const first = await broker.trade(g.tradeIds[0]);
+      if (first.realizedPL > 0) {
+        try { await broker.setStop(g.tradeIds[1], g.sym, g.entry); g.beMoved = true; save();
+          await notify(`Target 1 hit: ${m.name}`, `Banked ${core.money(first.realizedPL)} on the first half. The app moved the stop on the rest to your entry price, so it can no longer lose.`, { sym: g.sym, kind: 'tp1', dir: g.dir }); }
+        catch (e) { noteErr('Move stop: ' + e.message); }
+      }
+    }
+    if (!alive.length) {
+      let pl = 0; for (const id of g.tradeIds) { try { pl += (await broker.trade(id)).realizedPL; } catch (e) {} }
+      g.closed = true; g.closedAt = Date.now(); g.pl = pl; save();
+      const how = g.flags.closedBy ? ` (${g.flags.closedBy})` : pl > 0 ? '' : ' — the stop loss did its job and kept the loss small';
+      await notify(`Trade finished: ${m.name} ${pl >= 0 ? '+' : ''}${core.money(pl)}`, `Your ${g.dir > 0 ? 'BUY' : 'SELL'} is fully closed${how}.`, { sym: g.sym, kind: 'closed', dir: pl >= 0 ? 1 : -1 });
+      continue;
+    }
+    if (Date.now() - g.openedAt > 24 * 36e5 && !g.flags.time) {
+      g.flags.time = 1; await closeGroup(g, 'closed after 24 hours as planned');
+      await notify(`Closing ${m.name} after 24 hours`, 'It didn\'t reach the stop or the target in time, so the app closed it as planned.', { sym: g.sym, kind: 'time' });
+    }
+    const p = st.data[g.sym]?.plan;
+    if (p && p.dir === -g.dir && p.cr >= 2 && !g.flags.flip) {
+      g.flags.flip = 1; save();
+      if (settings.autoTrade && g.auto) { await closeGroup(g, 'closed early because the market turned'); await notify(`Closed ${m.name} early`, 'The market turned against the trade, so auto-trading closed it.', { sym: g.sym, kind: 'flip' }); }
+      else await notify(`${m.name} has turned against your ${g.dir > 0 ? 'BUY' : 'SELL'}`, 'The app now sees a setup in the other direction. Open the app to close the trade early if you want to.', { sym: g.sym, kind: 'flip', dir: -g.dir });
+    }
+  }
+}
+function isFresh(sym) { const p = st.data[sym]?.plan, prev = st.last[sym]; if (!p) return false; return p.go && p.cr >= settings.alertRank && (!prev || (prev.cr ?? 0) < settings.alertRank || prev.dir !== p.dir); }
+function markSeen(sym) { const p = st.data[sym]?.plan; if (p) st.last[sym] = { cr: p.go ? p.cr : 0, dir: p.dir }; }
+
+// ---------- main loop ----------
+let busy = false;
+async function tick(force) {
+  if (busy) return; busy = true;
+  try {
+    const open = MOCK || core.marketOpen();
+    if (MOCK) broker.advance && broker.advance();
+    await refreshAccount();
+    const due = force || MOCK || Date.now() - st.lastBars >= REFRESH_MIN * 6e4;
+    if (open && due) await refreshMarkets();
+    for (const sym of settings.watch) core.decide(sym);
+    await manageTrades();
+    for (const sym of settings.watch) core.decide(sym); // groups may have changed
+    if (open) {
+      const fresh = settings.watch.filter(isFresh);
+      for (const sym of settings.watch) if (!fresh.includes(sym)) markSeen(sym);
+      for (const sym of fresh) {
+        const ai = st.ai[sym]; if (process.env.ANTHROPIC_API_KEY && (!ai || Date.now() - ai.ts > 36e5)) await research(sym);
+        core.decide(sym); const ok = isFresh(sym); markSeen(sym); if (!ok) continue;
+        const la = st.lastAlert[sym], p = st.data[sym].plan, m = core.meta(sym);
+        if (la && la.dir === p.dir && Date.now() - la.t < 2 * 36e5 && !MOCK) continue;
+        st.lastAlert[sym] = { dir: p.dir, t: Date.now() };
+        if (settings.autoTrade && !LIVE) { try { await placeTrade(sym, null, true); } catch (e) { await notify(`Auto-trade skipped: ${m.name}`, e.message, { sym, kind: 'skip' }); } }
+        else await notify(`${p.dir > 0 ? 'BUY' : 'SELL'} ${m.name} now · ${p.conf} confidence`, `${p.why.slice(0, 2).join('. ')}. Open the app and tap "Place this trade" — it sets the stop and targets for you.`, { sym, kind: 'signal', dir: p.dir });
+      }
+    }
+    st.lastUpdate = Date.now(); save();
+  } catch (e) { noteErr(e.message); }
+  finally { busy = false; }
+}
+
+// ---------- state for the app ----------
+function chartFor(sym) {
+  const d = st.data[sym]; if (!d || !d.a) return null; const a = d.a, N = 120, out = {};
+  const pack = (bars, e20, e50, extra) => { const s0 = Math.max(0, bars.length - N); return { b: bars.slice(s0).map(x => [x.t, x.o, x.h, x.l, x.c]), e20: e20.slice(s0), e50: e50.slice(s0), ...(extra ? extra(s0) : {}) }; };
+  out['15m'] = pack(a.bars, a.e20, a.e50, s0 => ({ sc: a.scores.slice(s0).map(x => x ? [Math.round(x.score), +x.rsi.toFixed(0), +x.adx.toFixed(0), x.atr] : null) }));
+  out['1h'] = pack(a.H1.bars, a.h1e20, a.h1e50); out['4h'] = pack(a.H4.bars, a.h4e20, a.h4e50);
+  const t0 = out['15m'].b[0][0]; out.marks = a.bt.trades.filter(t => t.t >= t0).map(t => [t.t, t.dir, +t.R.toFixed(2)]);
+  return out;
+}
+function stateJSON() {
+  const markets = settings.watch.map(sym => {
+    const d = st.data[sym] || {}, m = core.meta(sym), a = d.a, p = d.plan;
+    let price = null, chg = null; if (a) { const c = a.s.c, n = a.n; price = c[n - 1]; chg = (c[n - 1] / c[Math.max(0, n - 97)] - 1) * 100; }
+    return { sym, name: m.name, unit: m.unit, fx: m.fx, price, chg, err: d.err || null, ts: d.ts || null, spread: d.spread,
+      plan: p || null, tap: p && p.go ? core.tapText(p) : null,
+      bt: a ? { n: a.bt.n, winRate: a.bt.winRate, avgR: a.bt.avgR, pf: isFinite(a.bt.pf) ? a.bt.pf : 99, maxDD: a.bt.maxDD, days: a.bt.days } : null,
+      factors: a && a.last ? a.last.factors : null, pat: d.pat || null, ai: st.ai[sym] || null, chart: chartFor(sym) };
+  });
+  const acct = st.account ? { ...st.account, dayPL: core.todayPL(), locked: core.locked(), limitLeft: st.account.balance * settings.dayLimit / 100 + core.todayPL() } : null;
+  return { mock: MOCK, live: LIVE, news: !!process.env.ANTHROPIC_API_KEY, push: !!webpush, settings, account: acct, marketOpen: core.marketOpen(), sessions: core.sessions(), lastUpdate: st.lastUpdate,
+    markets, groups: core.groups(), history: st.groups.filter(g => g.closed).slice(-20).reverse(), alerts: st.alerts.slice(0, 50), errors: st.errors.slice(0, 5), known: Object.keys(EIOCore.KNOWN).map(k => ({ sym: k, name: EIOCore.KNOWN[k].name })) };
+}
+
+// ---------- http ----------
+const sign = v => crypto.createHmac('sha256', secret).update(v).digest('hex');
+const cookieOk = req => { const c = (req.headers.cookie || '').split(/;\s*/).find(x => x.startsWith('eio=')); if (!c) return false; const [v, s] = c.slice(4).split('.'); return v && s && +v > Date.now() && crypto.timingSafeEqual(Buffer.from(sign(v)), Buffer.from(s.padEnd(64, '0').slice(0, 64))); };
+const fails = new Map();
+function send(res, code, obj, headers) { res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...headers }); res.end(JSON.stringify(obj)); }
+function body(req) { return new Promise((ok, no) => { let b = ''; req.on('data', c => { b += c; if (b.length > 1e5) req.destroy(); }); req.on('end', () => { try { ok(b ? JSON.parse(b) : {}); } catch (e) { no(new Error('Bad request')); } }); }); }
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml', '.png': 'image/png', '.css': 'text/css' };
+
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url, 'http://x'); const p = url.pathname;
+  res.setHeader('X-Frame-Options', 'DENY'); res.setHeader('X-Content-Type-Options', 'nosniff'); res.setHeader('Referrer-Policy', 'no-referrer');
+  try {
+    if (p === '/api/login' && req.method === 'POST') {
+      const ip = req.headers['x-forwarded-for']?.split(',')[0] || req.socket.remoteAddress, f = fails.get(ip) || { n: 0, t: 0 };
+      if (f.n >= 5 && Date.now() - f.t < 15 * 6e4) return send(res, 429, { error: 'Too many attempts. Try again in 15 minutes.' });
+      const b = await body(req);
+      const a = Buffer.from(sign(String(b.password || ''))), c = Buffer.from(sign(PASSWORD));
+      if (!crypto.timingSafeEqual(a, c)) { fails.set(ip, { n: f.n + 1, t: Date.now() }); return send(res, 401, { error: 'Wrong password' }); }
+      fails.delete(ip); const exp = String(Date.now() + 30 * 864e5);
+      const secure = (req.headers['x-forwarded-proto'] || '').includes('https') ? '; Secure' : '';
+      return send(res, 200, { ok: true }, { 'Set-Cookie': `eio=${exp}.${sign(exp)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${30 * 86400}${secure}` });
+    }
+    if (p.startsWith('/api/')) {
+      if (!cookieOk(req)) return send(res, 401, { error: 'Please log in' });
+      if (p === '/api/state') return send(res, 200, stateJSON());
+      if (p === '/api/logout') return send(res, 200, { ok: true }, { 'Set-Cookie': 'eio=; Path=/; Max-Age=0' });
+      if (req.method !== 'POST') return send(res, 405, { error: 'Method not allowed' });
+      const b = await body(req);
+      if (p === '/api/trade') { const g = await placeTrade(String(b.sym), +b.entry || null, false); await tick(); return send(res, 200, { ok: true, group: g }); }
+      if (p === '/api/close') { const g = st.groups.find(x => x.id === b.id && !x.closed); if (!g) return send(res, 404, { error: 'Trade not found' }); await closeGroup(g, 'you closed it'); await tick(); return send(res, 200, { ok: true }); }
+      if (p === '/api/close-all') { for (const g of core.groups()) await closeGroup(g, 'emergency stop'); settings.autoTrade = false; save(); await notify('Emergency stop', 'All trades opened by the app were closed and auto-trading was switched off.', { kind: 'kill' }); await tick(); return send(res, 200, { ok: true }); }
+      if (p === '/api/refresh') { await tick(true); return send(res, 200, { ok: true }); }
+      if (p === '/api/research') { await research(String(b.sym)); core.decide(String(b.sym)); return send(res, 200, { ok: true }); }
+      if (p === '/api/settings') {
+        const num = (v, lo, hi, d) => { v = +v; return isNaN(v) ? d : Math.min(hi, Math.max(lo, v)); };
+        settings.risk = num(b.risk, .1, 2, settings.risk); settings.dayLimit = num(b.dayLimit, .5, 10, settings.dayLimit); settings.maxOpen = Math.round(num(b.maxOpen, 1, 5, settings.maxOpen));
+        settings.alertRank = b.alertRank == 3 ? 3 : 2; settings.autoTrade = !!b.autoTrade && !LIVE;
+        if (Array.isArray(b.watch)) { const w = [...new Set(b.watch.map(String).filter(s => EIOCore.KNOWN[s]))].slice(0, 10); if (w.length) settings.watch = w; }
+        if (typeof b.tz === 'string' && b.tz.length < 60) { try { new Intl.DateTimeFormat('en', { timeZone: b.tz }); settings.tz = b.tz; } catch (e) {} }
+        save(); tick(true); return send(res, 200, { ok: true, settings });
+      }
+      if (p === '/api/push/key') return send(res, 200, { key: vapid ? vapid.publicKey : null });
+      if (p === '/api/push/subscribe') { if (b.sub && b.sub.endpoint && !st.subs.some(s => s.endpoint === b.sub.endpoint)) { st.subs.push(b.sub); save(); } await notify('Alerts are on', 'You will get a notification here for strong setups and for anything that happens to your trades.', { kind: 'info' }); return send(res, 200, { ok: true }); }
+      return send(res, 404, { error: 'Not found' });
+    }
+    // static files
+    let f = p === '/' ? '/index.html' : p; f = path.normalize(f).replace(/^(\.\.[/\\])+/, '');
+    const fp = path.join(__dirname, 'public', f);
+    if (!fp.startsWith(path.join(__dirname, 'public'))) { res.writeHead(403); return res.end(); }
+    fs.readFile(fp, (e, data) => {
+      if (e) { res.writeHead(404); return res.end('Not found'); }
+      res.writeHead(200, { 'Content-Type': TYPES[path.extname(fp)] || 'application/octet-stream', 'Cache-Control': f === '/sw.js' || f === '/index.html' ? 'no-cache' : 'public, max-age=300' });
+      res.end(data);
+    });
+  } catch (e) { send(res, 400, { error: e.message }); }
+});
+
+server.listen(PORT, () => {
+  log(`Easy Investment Odds on port ${PORT} — ${MOCK ? 'SIMULATOR' : broker.env.toUpperCase() + ' account'}`);
+  tick(true); setInterval(tick, TICK_MS);
+});

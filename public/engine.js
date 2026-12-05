@@ -1,0 +1,90 @@
+(function(G){
+"use strict";
+function ema(a,n){const o=new Array(a.length).fill(NaN);const s=a.findIndex(v=>!isNaN(v));if(s<0||a.length-s<n)return o;let p=0;for(let i=s;i<s+n;i++)p+=a[i];p/=n;o[s+n-1]=p;const k=2/(n+1);for(let i=s+n;i<a.length;i++){p=a[i]*k+p*(1-k);o[i]=p}return o}
+function rma(a,n){const o=new Array(a.length).fill(NaN);const s=a.findIndex(v=>!isNaN(v));if(s<0||a.length-s<n)return o;let p=0;for(let i=s;i<s+n;i++)p+=a[i];p/=n;o[s+n-1]=p;for(let i=s+n;i<a.length;i++){p=(p*(n-1)+a[i])/n;o[i]=p}return o}
+function sma(a,n){const o=new Array(a.length).fill(NaN);let s=0;for(let i=0;i<a.length;i++){s+=a[i];if(i>=n)s-=a[i-n];if(i>=n-1)o[i]=s/n}return o}
+function stdev(a,n,m){const o=new Array(a.length).fill(NaN);for(let i=n-1;i<a.length;i++){let v=0;for(let q=i-n+1;q<=i;q++)v+=(a[q]-m[i])**2;o[i]=Math.sqrt(v/n)}return o}
+function rsi(c,n=14){const up=[NaN],dn=[NaN];for(let i=1;i<c.length;i++){const d=c[i]-c[i-1];up.push(Math.max(d,0));dn.push(Math.max(-d,0))}const u=rma(up,n),d=rma(dn,n);return u.map((x,i)=>isNaN(x)?NaN:d[i]===0?100:100-100/(1+x/d[i]))}
+function atr(h,l,c,n=14){const tr=h.map((x,i)=>i?Math.max(x-l[i],Math.abs(x-c[i-1]),Math.abs(l[i]-c[i-1])):x-l[i]);return rma(tr,n)}
+function macd(c){const a=ema(c,12),b=ema(c,26),line=a.map((x,i)=>x-b[i]);const sig=ema(line,9);return line.map((x,i)=>x-sig[i])}
+function adx(h,l,c,n=14){const L=c.length,pd=[NaN],md=[NaN],tr=[NaN];for(let i=1;i<L;i++){const up=h[i]-h[i-1],dn=l[i-1]-l[i];pd.push(up>dn&&up>0?up:0);md.push(dn>up&&dn>0?dn:0);tr.push(Math.max(h[i]-l[i],Math.abs(h[i]-c[i-1]),Math.abs(l[i]-c[i-1])))}
+ const P=rma(pd,n),M=rma(md,n),T=rma(tr,n);const dx=P.map((p,i)=>{if(isNaN(p)||!T[i])return NaN;const a=100*p/T[i],b=100*M[i]/T[i];return a+b?100*Math.abs(a-b)/(a+b):0});return rma(dx,n)}
+function resample(b,min){const ms=min*60000,out=[],map=new Array(b.length);let key=null;for(let i=0;i<b.length;i++){const k=Math.floor(b[i].t/ms);if(k!==key){out.push({t:k*ms,o:b[i].o,h:b[i].h,l:b[i].l,c:b[i].c});key=k}else{const x=out[out.length-1];x.h=Math.max(x.h,b[i].h);x.l=Math.min(x.l,b[i].l);x.c=b[i].c}map[i]=out.length-1}return {bars:out,map}}
+function series(b){return {o:b.map(x=>x.o),h:b.map(x=>x.h),l:b.map(x=>x.l),c:b.map(x=>x.c)}}
+const RANK={'A':3,'B':2,'C':1,'—':0};
+function grade(sc){const a=Math.abs(sc);return a>=75?'A':a>=60?'B':a>=45?'C':'—'}
+const bad=v=>v==null||isNaN(v);
+
+function analyze(bars,opt){opt=opt||{};
+ const s=series(bars),n=bars.length;
+ const e20=ema(s.c,20),e50=ema(s.c,50),R=rsi(s.c),MH=macd(s.c),A=atr(s.h,s.l,s.c),D=adx(s.h,s.l,s.c);
+ const m20=sma(s.c,20),sd=stdev(s.c,20,m20),bbw=m20.map((m,i)=>4*sd[i]/m);
+ const H1=resample(bars,60),h1=series(H1.bars),h1e20=ema(h1.c,20),h1e50=ema(h1.c,50),h1e200=ema(h1.c,200),h1m=macd(h1.c);
+ const H4=resample(bars,240),h4=series(H4.bars),h4e20=ema(h4.c,20),h4e50=ema(h4.c,50);
+ function scoreAt(i){
+  const j=H1.map[i]-1,k=H4.map[i]-1;
+  if(i<60||j<0||k<0||[e20[i],e50[i],R[i],MH[i],MH[i-1],A[i],D[i],h1e50[j],h1e200[j],h1m[j],h4e20[k],h4e50[k]].some(bad))return null;
+  const c=s.c[i],f=[],add=(label,pts,max,why)=>f.push({label,pts,max,why});
+  const t4=(h4.c[k]>h4e50[k]?1:-1)+(h4e20[k]>h4e50[k]?1:-1);
+  add('4-hour trend',t4*7.5,15,t4>0?'Price and EMA20 above EMA50':t4<0?'Price and EMA20 below EMA50':'Mixed signals');
+  const t1=(h1.c[j]>h1e200[j]?1:-1)+(h1e50[j]>h1e200[j]?1:-1);
+  add('1-hour trend',t1*10,20,t1>0?'Above the 200 EMA, 50 EMA rising over it':t1<0?'Below the 200 EMA, 50 EMA under it':'Mixed around the 200 EMA');
+  add('1-hour momentum',Math.sign(h1m[j])*10,10,h1m[j]>0?'MACD histogram positive':'MACD histogram negative');
+  add('15-min trend',e20[i]>e50[i]?15:-15,15,e20[i]>e50[i]?'EMA20 above EMA50':'EMA20 below EMA50');
+  const mh=MH[i],mp=MH[i-1];
+  add('15-min momentum',(mh>0?5:-5)+(mh>mp?5:-5),10,`MACD ${mh>0?'positive':'negative'} and ${mh>mp?'rising':'falling'}`);
+  const r=R[i];let rp=0,rw;
+  if(r>=50&&r<=70){rp=10;rw=`RSI ${r.toFixed(0)}: buyers in control, not overbought`}
+  else if(r>=30&&r<50){rp=-10;rw=`RSI ${r.toFixed(0)}: sellers in control, not oversold`}
+  else rw=r>70?`RSI ${r.toFixed(0)}: overbought — chasing a buy here is risky`:`RSI ${r.toFixed(0)}: oversold — chasing a sell here is risky`;
+  add('RSI (14)',rp,10,rw);
+  let hh=-Infinity,ll=Infinity;for(let q=i-20;q<i;q++){hh=Math.max(hh,s.h[q]);ll=Math.min(ll,s.l[q])}
+  const bo=c>hh?10:c<ll?-10:0;
+  add('Breakout',bo,10,bo>0?'Broke above the 20-bar high':bo<0?'Broke below the 20-bar low':'Still inside the recent range');
+  let sc=f.reduce((a,x)=>a+x.pts,0)/90*100,mult=1;const notes=[];
+  const ad=D[i];
+  if(ad<18){mult*=.6;notes.push(`Choppy market (ADX ${ad.toFixed(0)}): signals are less reliable`)}else if(ad>25){mult*=1.1;notes.push(`Strong trend in place (ADX ${ad.toFixed(0)})`)}
+  const st=(c-e20[i])/A[i];
+  if((sc>0&&st>2.5)||(sc<0&&st<-2.5)){mult*=.7;notes.push('Price is stretched far from its 20 EMA: better to wait for a pullback')}
+  let res=-Infinity,sup=Infinity;for(let q=Math.max(0,j-47);q<=j;q++){res=Math.max(res,h1.h[q]);sup=Math.min(sup,h1.l[q])}
+  const risk=1.5*A[i];
+  if(sc>0&&res>c&&res-c<1.5*risk){mult*=.85;notes.push('2-day high (resistance) is close above: limited room to run')}
+  if(sc<0&&sup<c&&c-sup<1.5*risk){mult*=.85;notes.push('2-day low (support) is close below: limited room to fall')}
+  let above=0,cnt=0;for(let q=Math.max(20,i-100);q<i;q++){if(!isNaN(bbw[q])){cnt++;if(bbw[q]>bbw[i])above++}}
+  if(cnt>50&&above/cnt>.85)notes.push('Bollinger squeeze: volatility is unusually low, a sharp move may be building');
+  sc=Math.max(-100,Math.min(100,sc*mult));
+  return {score:sc,factors:f,notes,adx:ad,rsi:r,atr:A[i],stretch:st,res,sup,e20:e20[i]};
+ }
+ const scores=new Array(n);for(let i=0;i<n;i++)scores[i]=scoreAt(i);
+ const bt=backtest(s,scores,bars,opt);
+ return {n,s,bars,e20,e50,H1,H4,h1e20,h1e50,h4e20,h4e50,last:scores[n-1],scores,bt};
+}
+
+function backtest(s,scores,bars,opt){
+ const minR=opt.minRank||2,spread=opt.spread||0,maxBars=96,trades=[],n=s.c.length;let prev=null,first=-1;
+ for(let i=1;i<n-1;i++){
+  const sc=scores[i];if(!sc){prev=null;continue}if(first<0)first=i;
+  const rk=RANK[grade(sc.score)],dir=Math.sign(sc.score);
+  const fresh=rk>=minR&&dir!==0&&(!prev||RANK[grade(prev.score)]<minR||Math.sign(prev.score)!==dir);
+  prev=sc;if(!fresh)continue;
+  const entry=s.o[i+1]+dir*spread/2,risk=1.5*sc.atr;if(!(risk>0))continue;
+  let sl=entry-dir*risk,half=false,R=null,b;const tp1=entry+dir*1.5*risk,tp2=entry+dir*3*risk;
+  const hit=(lvl,b)=>dir>0?s.h[b]>=lvl:s.l[b]<=lvl,stop=(lvl,b)=>dir>0?s.l[b]<=lvl:s.h[b]>=lvl;
+  for(b=i+1;b<n&&b<=i+maxBars;b++){
+   if(!half){if(stop(sl,b)){R=-1;break}if(hit(tp1,b)){half=true;sl=entry;if(hit(tp2,b)){R=2.25;break}}}
+   else{if(stop(sl,b)){R=.75;break}if(hit(tp2,b)){R=2.25;break}}
+  }
+  if(R===null){if(b>=n)break;const rem=dir*(s.c[b-1]-entry)/risk;R=half?.75+.5*rem:rem;b=b-1}
+  trades.push({t:bars[i].t,dir,R});
+  i=b;prev=scores[b]||null;
+ }
+ const N=trades.length,wins=trades.filter(t=>t.R>0).length,pos=trades.reduce((a,t)=>a+(t.R>0?t.R:0),0),neg=-trades.reduce((a,t)=>a+(t.R<0?t.R:0),0);
+ let eq=0,peak=0,dd=0;for(const t of trades){eq+=t.R;peak=Math.max(peak,eq);dd=Math.max(dd,peak-eq)}
+ const days=first>=0?(bars[n-1].t-bars[first].t)/864e5:0;
+ return {trades,n:N,winRate:N?wins/N:0,avgR:N?(pos-neg)/N:0,pf:neg?pos/neg:(pos?Infinity:0),total:pos-neg,maxDD:dd,days};
+}
+function bucketStats(bars,keyFn){const m=new Map();for(const b of bars){if(!(b.o>0))continue;const k=keyFn(b);let x=m.get(k);if(!x)m.set(k,x={k,r:[],g:[]});x.r.push((b.c/b.o-1)*100);x.g.push((b.h-b.l)/b.o*100)}
+ return [...m.values()].map(x=>{const n=x.r.length,mean=x.r.reduce((a,v)=>a+v,0)/n,sd=Math.sqrt(x.r.reduce((a,v)=>a+(v-mean)**2,0)/Math.max(1,n-1)),t=sd&&n>1?mean/(sd/Math.sqrt(n)):0;return {k:x.k,n,mean,up:x.r.filter(v=>v>0).length/n,t,range:x.g.reduce((a,v)=>a+v,0)/n}}).sort((a,b)=>a.k-b.k)}
+G.EIO={bucketStats,ema,rma,sma,rsi,atr,macd,adx,resample,analyze,backtest,grade,RANK};
+if(typeof module!=='undefined')module.exports=G.EIO;
+})(typeof window!=='undefined'?window:globalThis);

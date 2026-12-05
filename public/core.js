@@ -1,0 +1,146 @@
+/* Easy Investment Odds — shared decision logic (runs on the server and in the browser).
+   No DOM access here. Everything takes plain data. */
+(function(root){
+"use strict";
+const E=(typeof module!=='undefined')?require('./engine.js'):root.EIO;
+const {grade,RANK,bucketStats}=E;
+
+// OANDA instrument names. unit = what 1 unit means at OANDA.
+const KNOWN={
+ 'XAU_USD':{name:'Gold',unit:'oz',base:2650,vol:.0012},
+ 'XAG_USD':{name:'Silver',unit:'oz',base:31,vol:.002},
+ 'WTICO_USD':{name:'WTI crude oil',unit:'barrels',base:70,vol:.0018,oil:true},
+ 'BCO_USD':{name:'Brent crude oil',unit:'barrels',base:74,vol:.0018,oil:true},
+ 'XCU_USD':{name:'Copper',unit:'lb',base:4.2,vol:.0015},
+ 'XPT_USD':{name:'Platinum',unit:'oz',base:950,vol:.0016},
+ 'EUR_USD':{name:'Euro / US dollar',unit:'euros',base:1.08,vol:.0004,fx:1},
+ 'GBP_USD':{name:'Pound / US dollar',unit:'pounds',base:1.27,vol:.00045,fx:1},
+ 'USD_JPY':{name:'US dollar / Yen',unit:'US dollars',base:150,vol:.00045,fx:1},
+ 'AUD_USD':{name:'Aussie dollar / US dollar',unit:'Aussie dollars',base:.65,vol:.0005,fx:1},
+ 'USD_CHF':{name:'US dollar / Swiss franc',unit:'US dollars',base:.88,vol:.0004,fx:1},
+ 'USD_CAD':{name:'US dollar / Canadian dollar',unit:'US dollars',base:1.37,vol:.00035,fx:1},
+ 'NZD_USD':{name:'Kiwi dollar / US dollar',unit:'Kiwi dollars',base:.59,vol:.0005,fx:1}};
+const DEFAULT_SETTINGS={tz:'Australia/Adelaide',risk:1,dayLimit:3,maxOpen:2,alertRank:2,autoTrade:false,confirm:true,
+ watch:['XAU_USD','WTICO_USD','EUR_USD','GBP_USD','USD_JPY','AUD_USD']};
+
+function EIOCore(env){
+ // env: {S:()=>settings, st:state, now:()=>ms}
+ const S=()=>env.S(),st=env.st,now=()=>(env.now?env.now():Date.now());
+ const tz=()=>S().tz||'Australia/Adelaide';
+ function meta(sym){const k=KNOWN[sym]||{name:sym.replace('_','/'),unit:'units',base:100,vol:.0015};return {...k,sym,oil:!!k.oil||/WTI|BCO|OIL/.test(sym),fx:!!k.fx}}
+ function quoteToUSD(sym,price){if(/_USD$/.test(sym))return 1;if(/^USD_/.test(sym))return 1/price;return null}
+ const dpOf=v=>v>=100?2:v>=10?3:4;
+ const fp=(v,ref)=>v==null||isNaN(v)?'–':(+v).toLocaleString('en-AU',{minimumFractionDigits:dpOf(ref??v),maximumFractionDigits:dpOf(ref??v)});
+ const ccy=()=>(st.account&&st.account.currency)||'AUD';
+ const money=v=>v==null||isNaN(v)?'–':(v<0?'−':'')+ccy()+' '+Math.abs(v).toLocaleString('en-AU',{maximumFractionDigits:0});
+ const tloc=t=>new Date(t).toLocaleString('en-AU',{timeZone:tz(),weekday:'short',hour:'2-digit',minute:'2-digit'});
+
+ /* ---------- clocks ---------- */
+ function etParts(d){const p={};for(const x of new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',weekday:'short',day:'numeric',hour:'numeric',minute:'numeric',hourCycle:'h23'}).formatToParts(d||new Date(now())))p[x.type]=x.value;return {wd:p.weekday,day:+p.day,h:(+p.hour)%24,m:+p.minute}}
+ function marketOpen(d){const e=etParts(d),m=e.h*60+e.m;if(e.wd==='Sat')return false;if(e.wd==='Sun')return m>=1080;if(e.wd==='Fri')return m<1020;return !(m>=1020&&m<1080)}
+ function calendarRisk(sym){const e=etParts(),m=e.h*60+e.m,near=t=>m>=t-45&&m<=t+30;
+  if(meta(sym).oil&&e.wd==='Wed'&&near(630))return 'US crude oil stock report (Wednesdays 10:30 New York time)';
+  if(e.wd==='Fri'&&e.day<=7&&near(510))return 'US jobs report (first Friday, 8:30 New York time)';return null}
+ const hourAt=(z,t)=>+new Intl.DateTimeFormat('en-US',{timeZone:z,hour:'numeric',hourCycle:'h23'}).format(new Date(t))%24;
+ function sessions(){const t=now(),o=[];const T=hourAt('Asia/Tokyo',t),L=hourAt('Europe/London',t),N=hourAt('America/New_York',t);if(T>=9&&T<17)o.push('Tokyo');if(L>=8&&L<17)o.push('London');if(N>=8&&N<17)o.push('New York');return o}
+ function sessionOf(t){const N=hourAt('America/New_York',t),L=hourAt('Europe/London',t);return N>=8&&N<17?'New York':L>=8&&L<17?'London':'Asia / overnight'}
+
+ /* ---------- time of day ---------- */
+ let hkFmt=null,hkTz=null;
+ function hKey(t){if(hkTz!==tz()){hkTz=tz();hkFmt=new Intl.DateTimeFormat('en-US',{timeZone:hkTz,hour:'numeric',minute:'numeric',hourCycle:'h23'})}const p=hkFmt.formatToParts(new Date(t));let h=0,mi=0;for(const x of p){if(x.type==='hour')h=+x.value%24;if(x.type==='minute')mi=+x.value}return h*60+mi}
+ const hLab=k=>String(Math.floor(k/60)).padStart(2,'0')+':'+String(k%60).padStart(2,'0');
+ const etWd=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',weekday:'short',year:'numeric',month:'numeric',day:'numeric'});
+ const WD=['Mon','Tue','Wed','Thu','Fri'];
+ function patterns(a){const hb=a.H1.bars.slice(0,-1);
+  const hours=bucketStats(hb,b=>hKey(b.t));
+  const days=new Map();for(const b of hb){const p=etWd.formatToParts(new Date(b.t+7*36e5)),wd=p.find(x=>x.type==='weekday').value,key=p.filter(x=>x.type!=='literal').map(x=>x.value).join('-');let x=days.get(key);if(!x)days.set(key,x={t:b.t,wd,o:b.o,h:b.h,l:b.l,c:b.c});else{x.h=Math.max(x.h,b.h);x.l=Math.min(x.l,b.l);x.c=b.c}}
+  const db=[...days.values()].slice(0,-1).filter(x=>WD.includes(x.wd));
+  const week=bucketStats(db,b=>WD.indexOf(b.wd));
+  const ses={};for(const t of a.bt.trades){const s=sessionOf(t.t);(ses[s]=ses[s]||[]).push(t.R)}
+  const sess=Object.entries(ses).map(([k,r])=>({k,n:r.length,win:r.filter(x=>x>0).length/r.length,avg:r.reduce((p,v)=>p+v,0)/r.length}));
+  const ranges=hours.map(h=>h.range).sort((x,y)=>x-y),med=ranges[Math.floor(ranges.length/2)]||0;
+  return {hours,week,sessions:sess,med,days:db.length}}
+ const sigH=h=>h&&h.n>=15&&Math.abs(h.t)>=2;
+ const activity=(h,med)=>!h||!med?'–':h.range<.7*med?'Quiet':h.range>1.4*med?'Busy':'Normal';
+ const hourNow=(off=0)=>hKey(Math.floor(now()/36e5)*36e5+off*36e5);
+ function aiTime(s){s=String(s||'');const t=Date.parse(s.replace(' ','T')+(/T|\s/.test(s)&&s.length<=16?':00Z':s.length===10?'T00:00:00Z':''));return isNaN(t)?null:t}
+
+ /* ---------- US dollar cross-check ---------- */
+ function pearson(x,y){const n=x.length,mx=x.reduce((a,v)=>a+v,0)/n,my=y.reduce((a,v)=>a+v,0)/n;let sxy=0,sxx=0,syy=0;for(let i=0;i<n;i++){const a=x[i]-mx,b=y[i]-my;sxy+=a*b;sxx+=a*a;syy+=b*b}return sxx&&syy?sxy/Math.sqrt(sxx*syy):0}
+ function usdStrength(){const legs=[];for(const sym of S().watch){const m=meta(sym),a=st.data[sym]&&st.data[sym].a;if(!m.fx||!a)continue;const sg=/_USD$/.test(sym)?-1:/^USD_/.test(sym)?1:0;if(sg)legs.push({sg,a})}
+  if(legs.length<2){st.usd=null;return}
+  let vote=0;for(const {sg,a} of legs){const j=a.H1.bars.length-2;vote+=sg*(a.h1e20[j]>a.h1e50[j]?1:-1)}
+  const R=new Map();for(const {sg,a} of legs){const b=a.H1.bars;for(let i=1;i<b.length-1;i++){const x=R.get(b[i].t)||[0,0];x[0]+=sg*(b[i].c/b[i-1].c-1);x[1]++;R.set(b[i].t,x)}}
+  const corr={};for(const sym of S().watch){const m=meta(sym),a=st.data[sym]&&st.data[sym].a;if(m.fx||!a)continue;const b=a.H1.bars,xs=[],ys=[];
+   for(let i=Math.max(1,b.length-400);i<b.length-1;i++){const u=R.get(b[i].t);if(u&&u[1]>=2){xs.push(u[0]/u[1]);ys.push(b[i].c/b[i-1].c-1)}}if(xs.length>=100)corr[sym]=pearson(xs,ys)}
+  st.usd={strength:vote/legs.length,corr,n:legs.length}}
+
+ /* ---------- account state ---------- */
+ const groups=()=>(st.groups||[]).filter(g=>!g.closed);
+ const todayPL=()=>st.account&&st.account.dayStart!=null?st.account.balance-st.account.dayStart:0;
+ const locked=()=>!!st.account&&todayPL()<=-st.account.balance*S().dayLimit/100;
+
+ /* ---------- the decision ---------- */
+ function decide(sym){const d=st.data[sym];if(!d||!d.a||!d.a.last){if(d)d.plan=null;return}
+  const L=d.a.last,m=meta(sym),bt=d.a.bt,price=d.a.s.c[d.a.n-1];let sc=L.score;const flags=[],why=[],warn=[];const dir0=Math.sign(sc),up=dir0>0;
+  const F=Object.fromEntries(L.factors.map(f=>[f.label,f.pts]));
+  if(dir0){const tr=['4-hour trend','1-hour trend','15-min trend'].filter(k=>Math.sign(F[k])===dir0).length;
+   if(tr===3)why.push(`The price has been ${up?'rising':'falling'} on the short, medium and longer-term charts`);else if(tr===2)why.push(`Most of the charts show the price ${up?'rising':'falling'}`);
+   if(Math.sign(F['1-hour momentum'])===dir0&&F['15-min momentum']*dir0>0)why.push(`${up?'Buying':'Selling'} pressure is building`);
+   if(Math.sign(F['Breakout'])===dir0)why.push(`It has just broken ${up?'above its recent high':'below its recent low'}`);
+   if((up&&L.rsi>72)||(!up&&L.rsi<28))warn.push('The move is already stretched, so a pullback is likely first');
+   if(L.adx<18)warn.push('The market is drifting sideways, which makes signals less reliable');
+   if(Math.abs(L.stretch)>2.5&&Math.sign(L.stretch)===dir0)warn.push('Price has run a long way quickly: entering now means chasing it');
+   if(up&&L.res>price&&L.res-price<2.25*L.atr)warn.push('A recent high just above could stop the rise');
+   if(!up&&L.sup<price&&price-L.sup<2.25*L.atr)warn.push('A recent low just below could stop the fall')}
+  let newsC=0;const ai=st.ai&&st.ai[sym];
+  if(ai&&now()-ai.ts<6*36e5){const ab=ai.bias==='bullish'?1:ai.bias==='bearish'?-1:0,conf=+ai.confidence||0;
+   if(ab&&dir0&&conf>=60){if(ab===dir0){sc+=dir0*8;why.push(`The latest news supports a ${up?'rise':'fall'}`)}else{sc-=dir0*15;newsC=1;warn.push(`The latest news points the other way (${ai.bias})`)}}
+   else if(dir0&&ab===0)warn.push('The news is mixed, with no clear push either way');
+   for(const ev of ai.events||[]){const t=aiTime(ev.when_utc);if(String(ev.impact).toLowerCase()==='high'&&t&&t-now()<2*36e5&&now()-t<30*6e4)flags.push(`${ev.name} at ${tloc(t)}`)}}
+  const U=st.usd,c=U&&U.corr[sym];
+  if(U&&dir0&&c!=null&&c<-.25&&Math.abs(U.strength)>=.5){const eff=-Math.sign(U.strength),w=U.strength>0?'strengthening':'weakening';
+   if(eff===dir0){sc+=dir0*6;why.push(`The US dollar is ${w}, which has usually pushed ${m.name} ${up?'up':'down'}`)}else{sc-=dir0*6;warn.push(`The US dollar is ${w}, which usually works against this trade`)}}
+  const P=d.pat,hn=P&&P.hours.find(x=>x.k===hourNow());
+  if(hn&&dir0){if(sigH(hn)){const hb=Math.sign(hn.mean);if(hb===dir0){sc+=dir0*5;why.push(`This time of day has usually favoured a ${up?'rise':'fall'}`)}else{sc-=dir0*5;warn.push('This time of day has usually moved the other way')}}
+   if(activity(hn,P.med)==='Quiet')warn.push('This is usually a quiet hour, so targets may take longer')}
+  const cal=calendarRisk(sym);if(cal)flags.push(cal);
+  if(d.spread&&L.atr&&d.spread>.35*L.atr)warn.push('The broker\'s buy/sell gap is wide right now, which eats into profit');
+  sc=Math.max(-100,Math.min(100,sc));const g=grade(sc),dir=Math.sign(sc);
+  const hist=bt.n>=15;let cr=0,bench=false;
+  if(RANK[g]){cr=RANK[g];if(hist&&bt.avgR>=.3)cr++;if(newsC)cr--;if(warn.length>=2)cr--;if(hist&&bt.avgR<0){bench=true;cr=0}}
+  cr=Math.max(0,Math.min(3,cr));const conf=['','Low','Medium','High'][cr],nOpen=groups().length,mine=groups().find(x=>x.sym===sym);
+  let A;
+  if(locked())A=['Stop for today','You have reached your daily loss limit. Stopping now protects your account.','mute'];
+  else if(mine)A=[`You're in a ${mine.dir>0?'BUY':'SELL'} trade`,'The app is managing it for you. See "Your open trades".','mute'];
+  else if(bench)A=['Skip this market for now',`The method has been losing money on ${m.name} lately, so the app is leaving it alone until that changes.`,'mute'];
+  else if(!RANK[g])A=['Wait','Nothing worth trading here right now. Most hours have no good trade, and waiting is part of the plan.','mute'];
+  else if(flags.length)A=['Wait: big news coming','Prices can jump wildly around major news. The app will look again afterwards.','warn'];
+  else if(cr<2)A=['Weak signal: better to skip','The signals only partly agree. Not worth the risk.','mute'];
+  else if(nOpen>=S().maxOpen)A=[`Good ${dir>0?'buy':'sell'}, but you already have ${nOpen} trades open`,'The app keeps your total risk small by limiting open trades.','warn'];
+  else A=[`${dir>0?'BUY':'SELL'} now`,`${conf} confidence`,dir>0?'up':'down'];
+  const p={sym,score:sc,grade:g,dir:RANK[g]?dir:0,action:A[0],sub:A[1],cls:A[2],conf,cr,bench,why,warn,flags,price,go:A[2]==='up'||A[2]==='down',ts:now()};
+  if(hist)p.track=`When the app gave signals on ${m.name} over the last ${Math.round(bt.days)} days, about ${Math.round(bt.winRate*10)} in 10 made money, and overall they ${bt.avgR>=0?'made':'lost'} money (${bt.avgR>=0?'+':''}${bt.avgR.toFixed(2)}R per trade).`;
+  if(p.dir){const risk=1.5*L.atr;Object.assign(p,{entry:price,risk,sl:price-dir*risk,tp1:price+dir*1.5*risk,tp2:price+dir*3*risk});
+   const acct=st.account;p.riskAmt=acct?acct.balance*S().risk/100:null;const usdPer=st.fxUSD;const q=quoteToUSD(sym,price);
+   if(p.riskAmt&&usdPer&&q){const u=Math.floor(p.riskAmt*usdPer/(risk*q));p.half=Math.floor(u/2);p.units=p.half>=1?p.half*2:u}
+   if(p.go&&!(p.units>=1)){p.go=false;p.action='Too small to trade';p.sub=`Your risk per trade is too small for even 1 unit of ${m.name}.`;p.cls='mute'}}
+  d.plan=p;return p}
+
+ /* plain-English description of what one tap will do */
+ function tapText(p){const m=meta(p.sym),side=p.dir>0?'BUY':'SELL',L=v=>fp(v,p.entry),u=n=>`${n.toLocaleString('en-AU')} ${m.unit}`;
+  const lines=[];
+  if(p.half>=1){lines.push(`Open <b>two ${side}</b> trades on ${m.name} of <b>${u(p.half)}</b> each at the current price (about ${L(p.entry)}).`);
+   lines.push(`Put the <b>stop loss</b> on both at <b>${L(p.sl)}</b>. If price gets there, you lose about ${money(p.riskAmt)} in total, and no more.`);
+   lines.push(`Take profit on the first at <b>${L(p.tp1)}</b> and on the second at <b>${L(p.tp2)}</b>.`);
+   lines.push('When the first one closes in profit, <b>move the second one\'s stop to your entry price</b> automatically, so it can\'t lose.');}
+  else{lines.push(`Open one <b>${side}</b> trade on ${m.name} of <b>${u(p.units)}</b> at about ${L(p.entry)}.`);lines.push(`Stop loss <b>${L(p.sl)}</b> (you lose about ${money(p.riskAmt)} if hit), take profit <b>${L(p.tp1)}</b>.`)}
+  lines.push('Close anything still open after 24 hours, and warn you if the market turns against you.');
+  if(p.dir<0)lines.push('<span class="mute">A SELL (also called "short") makes money if the price falls.</span>');
+  return lines}
+
+ return {KNOWN,DEFAULT_SETTINGS,meta,quoteToUSD,fp,money,tloc,etParts,marketOpen,calendarRisk,sessions,sessionOf,hKey,hLab,WD,etWd,patterns,sigH,activity,hourNow,aiTime,usdStrength,groups,todayPL,locked,decide,tapText,grade,RANK}
+}
+EIOCore.KNOWN=KNOWN;EIOCore.DEFAULT_SETTINGS=DEFAULT_SETTINGS;
+if(typeof module!=='undefined')module.exports=EIOCore;else root.EIOCore=EIOCore;
+})(typeof window!=='undefined'?window:globalThis);

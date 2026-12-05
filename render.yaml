@@ -1,0 +1,27 @@
+# Render blueprint: one always-on web service with a small disk to remember settings and trades.
+services:
+  - type: web
+    name: easy-investment-odds
+    runtime: node
+    plan: starter            # always-on; the free plan goes to sleep and would miss alerts
+    region: singapore        # closest Render region to Adelaide
+    buildCommand: npm install --omit=dev
+    startCommand: node server.js
+    healthCheckPath: /
+    envVars:
+      - key: OANDA_ENV
+        value: practice
+      - key: OANDA_TOKEN
+        sync: false
+      - key: OANDA_ACCOUNT_ID
+        sync: false
+      - key: APP_PASSWORD
+        sync: false
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      - key: DATA_DIR
+        value: /data
+    disk:
+      name: eio-data
+      mountPath: /data
+      sizeGB: 1

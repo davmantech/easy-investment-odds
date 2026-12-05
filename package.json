@@ -1,0 +1,10 @@
+{
+  "name": "easy-investment-odds",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Commodity and forex signals with odds, plain-English advice, and one-tap trading on an OANDA account.",
+  "main": "server.js",
+  "scripts": { "start": "node server.js", "simulate": "OANDA_MOCK=1 APP_PASSWORD=demo node server.js" },
+  "engines": { "node": ">=20" },
+  "dependencies": { "web-push": "^3.6.7" }
+}
