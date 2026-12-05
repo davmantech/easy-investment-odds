@@ -25,13 +25,13 @@ const FILE = path.join(DATA, 'state.json');
 const saved = (() => { try { return JSON.parse(fs.readFileSync(FILE, 'utf8')); } catch (e) { return {}; } })();
 const settings = Object.assign({}, EIOCore.DEFAULT_SETTINGS, saved.settings || {});
 const st = { data: {}, ai: saved.ai || {}, groups: saved.groups || [], alerts: saved.alerts || [], last: saved.last || {}, lastAlert: saved.lastAlert || {},
-  subs: saved.subs || [], dayKey: saved.dayKey || null, dayStart: saved.dayStart ?? null, account: null, fxUSD: null, lastUpdate: 0, lastBars: 0, errors: [] };
+  subs: saved.subs || [], pausedUntil: saved.pausedUntil || 0, summaryDay: saved.summaryDay || null, dayKey: saved.dayKey || null, dayStart: saved.dayStart ?? null, account: null, fxUSD: null, lastUpdate: 0, lastBars: 0, errors: [] };
 const secret = saved.secret || crypto.randomBytes(32).toString('hex');
 let vapid = saved.vapid || null;
 if (webpush) { if (!vapid) vapid = webpush.generateVAPIDKeys(); webpush.setVapidDetails('mailto:' + (process.env.CONTACT_EMAIL || 'owner@example.com'), vapid.publicKey, vapid.privateKey); }
 let saveT = null;
 function save() { clearTimeout(saveT); saveT = setTimeout(() => {
-  const o = { settings, ai: st.ai, groups: st.groups.slice(-200), alerts: st.alerts.slice(0, 100), last: st.last, lastAlert: st.lastAlert, subs: st.subs, dayKey: st.dayKey, dayStart: st.dayStart, secret, vapid };
+  const o = { settings, pausedUntil: st.pausedUntil, summaryDay: st.summaryDay, ai: st.ai, groups: st.groups.slice(-200), alerts: st.alerts.slice(0, 100), last: st.last, lastAlert: st.lastAlert, subs: st.subs, dayKey: st.dayKey, dayStart: st.dayStart, secret, vapid };
   fs.writeFile(FILE + '.tmp', JSON.stringify(o), e => { if (!e) fs.rename(FILE + '.tmp', FILE, () => {}); });
 }, 300); }
 save();
@@ -46,7 +46,7 @@ function noteErr(msg) { log('ERROR', msg); st.errors.unshift({ t: Date.now(), ms
 async function notify(title, body, opt = {}) {
   st.alerts.unshift({ t: Date.now(), title, body, sym: opt.sym || null, kind: opt.kind || 'info', dir: opt.dir || 0 });
   st.alerts = st.alerts.slice(0, 100); save(); log('ALERT', title, '|', body);
-  if (!webpush) return;
+  if (!webpush || opt.silent) return;
   const payload = JSON.stringify({ title: (MOCK ? '[SIMULATED] ' : '') + title, body, tag: (opt.sym || '') + (opt.kind || ''), url: opt.sym ? '/#' + opt.sym : '/' });
   for (const s of [...st.subs]) {
     try { await webpush.sendNotification(s, payload, { TTL: 3600 }); }
@@ -177,6 +177,38 @@ async function manageTrades() {
     }
   }
 }
+// ---------- overnight safeguards for auto-trading ----------
+function localMidnightAfter(t) { // next midnight in the user's time zone (15-minute steps cover half-hour zones like Adelaide)
+  const day = new Date(t).toLocaleDateString('en-CA', { timeZone: settings.tz }); let c = Math.ceil(t / 9e5) * 9e5;
+  while (new Date(c).toLocaleDateString('en-CA', { timeZone: settings.tz }) === day) c += 9e5; return c;
+}
+const isToday = t => t && new Date(t).toLocaleDateString('en-CA', { timeZone: settings.tz }) === localDay();
+const autoToday = () => st.groups.filter(g => g.auto && isToday(g.openedAt)).length;
+function lossStreak() { let n = 0; for (const g of st.groups.filter(g => g.closed && isToday(g.closedAt)).sort((a, b) => b.closedAt - a.closedAt)) { if (g.pl < 0) n++; else break; } return n; }
+function autoBlock(sym) {
+  if (Date.now() < st.pausedUntil) return `Auto-trading is paused until ${core.tloc(st.pausedUntil)} after ${settings.lossPause} losses in a row.`;
+  if (settings.maxPerDay && autoToday() >= settings.maxPerDay) return `Already placed ${settings.maxPerDay} automatic trades today (your daily maximum).`;
+  if (settings.goodSessions) {
+    const s = core.sessionOf(Date.now()), r = (st.data[sym]?.pat?.sessions || []).find(x => x.k === s);
+    if (r && r.n >= 5 && r.avg < 0) return `Signals on ${core.meta(sym).name} have lost money during the ${s} session lately, so the app waits for a better session.`;
+  }
+  return null;
+}
+async function checkLossPause() {
+  if (!settings.lossPause || Date.now() < st.pausedUntil) return;
+  if (lossStreak() >= settings.lossPause) {
+    st.pausedUntil = localMidnightAfter(Date.now()); save();
+    await notify('Auto-trading paused for today', `${settings.lossPause} losing trades in a row. Losing streaks happen; pausing stops a bad day turning into a very bad one. It restarts automatically at midnight.`, { kind: 'pause' });
+  }
+}
+async function dailySummary() {
+  const now = Date.now(), h = +new Date(now).toLocaleString('en-US', { timeZone: settings.tz, hour: 'numeric', hourCycle: 'h23' }) % 24;
+  if (settings.summaryHour < 0 || h !== settings.summaryHour || st.summaryDay === localDay()) return;
+  st.summaryDay = localDay(); save();
+  const closed = st.groups.filter(g => g.closed && now - g.closedAt < 24 * 36e5), pl = closed.reduce((a, g) => a + g.pl, 0), wins = closed.filter(g => g.pl > 0).length;
+  const open = core.groups().length, a = st.account;
+  await notify('Your daily summary', `${closed.length ? `Last 24 hours: ${closed.length} trade${closed.length > 1 ? 's' : ''} finished, ${wins} won, total ${pl >= 0 ? '+' : ''}${core.money(pl)}.` : 'No trades finished in the last 24 hours.'} ${open ? `${open} still open.` : 'Nothing open.'} Balance ${core.money(a ? a.balance : null)}.${Date.now() < st.pausedUntil ? ' Auto-trading is paused until midnight.' : ''}`, { kind: 'summary' });
+}
 function isFresh(sym) { const p = st.data[sym]?.plan, prev = st.last[sym]; if (!p) return false; return p.go && p.cr >= settings.alertRank && (!prev || (prev.cr ?? 0) < settings.alertRank || prev.dir !== p.dir); }
 function markSeen(sym) { const p = st.data[sym]?.plan; if (p) st.last[sym] = { cr: p.go ? p.cr : 0, dir: p.dir }; }
 
@@ -202,10 +234,13 @@ async function tick(force) {
         const la = st.lastAlert[sym], p = st.data[sym].plan, m = core.meta(sym);
         if (la && la.dir === p.dir && Date.now() - la.t < 2 * 36e5 && !MOCK) continue;
         st.lastAlert[sym] = { dir: p.dir, t: Date.now() };
-        if (settings.autoTrade && !LIVE) { try { await placeTrade(sym, null, true); } catch (e) { await notify(`Auto-trade skipped: ${m.name}`, e.message, { sym, kind: 'skip' }); } }
+        const blocked = settings.autoTrade && !LIVE ? autoBlock(sym) : null;
+        if (settings.autoTrade && !LIVE && !blocked) { try { await placeTrade(sym, null, true); } catch (e) { await notify(`Auto-trade skipped: ${m.name}`, e.message, { sym, kind: 'skip', silent: true }); } }
+        else if (blocked) await notify(`Skipped: ${p.dir > 0 ? 'BUY' : 'SELL'} ${m.name}`, `${blocked} No trade placed.`, { sym, kind: 'skip', silent: true });
         else await notify(`${p.dir > 0 ? 'BUY' : 'SELL'} ${m.name} now · ${p.conf} confidence`, `${p.why.slice(0, 2).join('. ')}. Open the app and tap "Place this trade" — it sets the stop and targets for you.`, { sym, kind: 'signal', dir: p.dir });
       }
     }
+    await checkLossPause(); await dailySummary();
     st.lastUpdate = Date.now(); save();
   } catch (e) { noteErr(e.message); }
   finally { busy = false; }
@@ -230,7 +265,8 @@ function stateJSON() {
       factors: a && a.last ? a.last.factors : null, pat: d.pat || null, ai: st.ai[sym] || null, chart: chartFor(sym) };
   });
   const acct = st.account ? { ...st.account, dayPL: core.todayPL(), locked: core.locked(), limitLeft: st.account.balance * settings.dayLimit / 100 + core.todayPL() } : null;
-  return { mock: MOCK, live: LIVE, news: !!process.env.ANTHROPIC_API_KEY, push: !!webpush, settings, account: acct, marketOpen: core.marketOpen(), sessions: core.sessions(), lastUpdate: st.lastUpdate,
+  const auto = { on: settings.autoTrade && !LIVE, today: autoToday(), pausedUntil: st.pausedUntil > Date.now() ? st.pausedUntil : 0, streak: lossStreak() };
+  return { auto, mock: MOCK, live: LIVE, news: !!process.env.ANTHROPIC_API_KEY, push: !!webpush, settings, account: acct, marketOpen: core.marketOpen(), sessions: core.sessions(), lastUpdate: st.lastUpdate,
     markets, groups: core.groups(), history: st.groups.filter(g => g.closed).slice(-20).reverse(), alerts: st.alerts.slice(0, 50), errors: st.errors.slice(0, 5), known: Object.keys(EIOCore.KNOWN).map(k => ({ sym: k, name: EIOCore.KNOWN[k].name })) };
 }
 
@@ -271,6 +307,9 @@ const server = http.createServer(async (req, res) => {
         const num = (v, lo, hi, d) => { v = +v; return isNaN(v) ? d : Math.min(hi, Math.max(lo, v)); };
         settings.risk = num(b.risk, .1, 2, settings.risk); settings.dayLimit = num(b.dayLimit, .5, 10, settings.dayLimit); settings.maxOpen = Math.round(num(b.maxOpen, 1, 5, settings.maxOpen));
         settings.alertRank = b.alertRank == 3 ? 3 : 2; settings.autoTrade = !!b.autoTrade && !LIVE;
+        settings.maxPerDay = Math.round(num(b.maxPerDay, 1, 20, settings.maxPerDay)); settings.lossPause = Math.round(num(b.lossPause, 0, 10, settings.lossPause));
+        settings.goodSessions = b.goodSessions !== undefined ? !!b.goodSessions : settings.goodSessions; settings.summaryHour = Math.round(num(b.summaryHour, -1, 23, settings.summaryHour));
+        if (b.resume) st.pausedUntil = 0;
         if (Array.isArray(b.watch)) { const w = [...new Set(b.watch.map(String).filter(s => EIOCore.KNOWN[s]))].slice(0, 10); if (w.length) settings.watch = w; }
         if (typeof b.tz === 'string' && b.tz.length < 60) { try { new Intl.DateTimeFormat('en', { timeZone: b.tz }); settings.tz = b.tz; } catch (e) {} }
         save(); tick(true); return send(res, 200, { ok: true, settings });

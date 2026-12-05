@@ -184,6 +184,13 @@ footer{padding:16px max(3vw,14px) 40px;max-width:1440px;margin:0 auto;font-size:
  <p class="help">Beginners: keep risk at 1% or less. The app never lets a single trade risk more than 2%.</p>
  <h3>Auto-trading</h3>
  <label class="help" style="display:flex;gap:8px;align-items:flex-start"><input type="checkbox" id="sAuto" style="width:auto;min-height:0;margin-top:3px"><span><b style="color:var(--ink)">Let the app place trades by itself</b> when it finds a setup at your alert level, within all the safety rules above. Practice account only. Run it for a few weeks and compare the results with the app's track record before ever trusting it with real money.</span></label>
+ <div class="fgrid" style="margin-top:10px">
+  <label>Most automatic trades per day<input id="sPerDay" type="number" step="1" min="1" max="20"></label>
+  <label>Pause for the day after this many losses in a row<select id="sPause"><option value="0">Never pause</option><option value="2">2 losses</option><option value="3">3 losses</option><option value="4">4 losses</option></select></label>
+  <label>Daily summary notification at<select id="sSum"></select></label>
+ </div>
+ <label class="help" style="display:flex;gap:8px;align-items:flex-start;margin-top:10px"><input type="checkbox" id="sGood" style="width:auto;min-height:0;margin-top:3px"><span><b style="color:var(--ink)">Only auto-trade in sessions that have worked</b> for that market (Asia, London or New York). If signals on a market have been losing money in the current session, the app waits.</span></label>
+ <p class="help" id="sPaused"></p>
  <h3>Markets to watch (up to 10)</h3>
  <div class="checks" id="sWatch"></div>
  <h3>Your time zone</h3>
@@ -225,10 +232,11 @@ function renderTop(){const a=D.account;
  $('#lockBanner').hidden=!(a&&a.locked);$('#lockBanner').textContent='Daily loss limit reached. The app has stopped opening trades until tomorrow — that rule protects your account.';
  const er=D.errors&&D.errors[0];$('#errBanner').hidden=!(er&&Date.now()-er.t<10*6e4);if(er)$('#errBanner').textContent='Problem: '+er.msg;
  if(!D.push)$('#bPush').hidden=true}
+function autoLine(){const a=D.auto;if(!a||!a.on)return '';if(a.pausedUntil)return `<p class="warn" style="opacity:1">Auto-trading paused until ${esc(tloc(a.pausedUntil))} after losses in a row.</p>`;return `<p>Auto-trading on · ${a.today} of ${D.settings.maxPerDay} automatic trades used today</p>`}
 function renderHero(){const c=D.markets.filter(m=>m.plan&&m.plan.go).sort((a,b)=>b.plan.cr-a.plan.cr||Math.abs(b.plan.score)-Math.abs(a.plan.score)),h=$('#hero');
  if(D.account&&D.account.locked){h.innerHTML='<div><div><h2>Done for today</h2><p>You hit your daily loss limit. New trades are paused until tomorrow.</p></div></div>';return}
- if(!c.length){const any=D.markets.some(m=>m.plan);h.innerHTML=`<div><div><h2>${any?'No strong trades right now':'Checking the markets…'}</h2><p>${any?(D.settings.autoTrade?'Auto-trading is on: the app will place the next good trade for you and tell you.':'The app is watching every market and will alert you when a good one appears. Most of the time the right move is to wait.'):'This takes a few seconds.'}</p></div></div>`;return}
- const b=c[0];h.innerHTML=`<div class="go"><div><p>Best opportunity right now</p><h2>${b.plan.dir>0?'BUY':'SELL'} ${esc(b.name)} · ${esc(b.plan.conf)} confidence</h2>${c.length>1?`<p>${c.length-1} more good setup${c.length>2?'s':''} below</p>`:''}</div><button data-go="${esc(b.sym)}">Show me</button></div>`}
+ if(!c.length){const any=D.markets.some(m=>m.plan);h.innerHTML=`<div><div><h2>${any?'No strong trades right now':'Checking the markets…'}</h2>${autoLine()}<p>${any?(D.settings.autoTrade?'Auto-trading is on: the app will place the next good trade for you and tell you.':'The app is watching every market and will alert you when a good one appears. Most of the time the right move is to wait.'):'This takes a few seconds.'}</p></div></div>`;return}
+ const b=c[0];h.innerHTML=`<div class="go"><div><p>Best opportunity right now</p><h2>${b.plan.dir>0?'BUY':'SELL'} ${esc(b.name)} · ${esc(b.plan.conf)} confidence</h2>${c.length>1?`<p>${c.length-1} more good setup${c.length>2?'s':''} below</p>`:''}${autoLine()}</div><button data-go="${esc(b.sym)}">Show me</button></div>`}
 function renderTrades(){const g=D.groups;$('#tradesCard').hidden=!g.length;if(!g.length)return;
  $('#trades').innerHTML=g.map(x=>{const m=mk(x.sym)||{name:x.sym,unit:'units'},upl=(x.live||[]).reduce((a,t)=>a+t.upl,0),left=(x.live||[]).reduce((a,t)=>a+Math.abs(t.units),0);
   return `<div class="tr"><div><b class="${x.dir>0?'up':'down'}">${x.dir>0?'BUY':'SELL'} ${esc(m.name)}</b><span class="k">${left.toLocaleString('en-AU')} ${esc(m.unit)} · opened ${esc(tloc(x.openedAt))}${x.auto?' · by auto-trading':''}</span></div>
@@ -364,11 +372,14 @@ $('#bRefresh').onclick=async()=>{$('#bRefresh').disabled=true;try{await api('/ap
 document.addEventListener('keydown',e=>{if(e.key==='Escape'){$('#mConfirm').hidden=true;$('#mSet').hidden=true}});
 
 /* settings */
-$('#bSet').onclick=()=>{const s=D.settings;$('#sRisk').value=s.risk;$('#sDay').value=s.dayLimit;$('#sMax').value=s.maxOpen;$('#sGrade').value=String(s.alertRank);$('#sAuto').checked=s.autoTrade;$('#sAuto').disabled=D.live;$('#sTz').value=s.tz;
+$('#bSet').onclick=()=>{const s=D.settings;$('#sRisk').value=s.risk;$('#sDay').value=s.dayLimit;$('#sMax').value=s.maxOpen;$('#sGrade').value=String(s.alertRank);$('#sAuto').checked=s.autoTrade;$('#sAuto').disabled=D.live;$('#sTz').value=s.tz;$('#sPerDay').value=s.maxPerDay;$('#sPause').value=String(s.lossPause);$('#sGood').checked=s.goodSessions;
+ $('#sSum').innerHTML='<option value="-1">Off</option>'+Array.from({length:24},(_,h)=>`<option value="${h}">${String(h).padStart(2,'0')}:00</option>`).join('');$('#sSum').value=String(s.summaryHour);
+ $('#sPaused').innerHTML=D.auto&&D.auto.pausedUntil?`Auto-trading is paused until ${esc(tloc(D.auto.pausedUntil))}. <button id="sResume" type="button" style="min-height:34px">Restart it now</button>`:'';
  $('#sWatch').innerHTML=D.known.map(k=>`<label><input type="checkbox" value="${esc(k.sym)}" ${s.watch.includes(k.sym)?'checked':''}>${esc(k.name)}</label>`).join('');$('#mSet').hidden=false};
 $('#sNo').onclick=()=>{$('#mSet').hidden=true};
 $('#sYes').onclick=async()=>{const w=[...document.querySelectorAll('#sWatch input:checked')].map(i=>i.value);if(w.length>10){say('Pick up to 10 markets.');return}
- try{await api('/api/settings',{risk:$('#sRisk').value,dayLimit:$('#sDay').value,maxOpen:$('#sMax').value,alertRank:$('#sGrade').value,autoTrade:$('#sAuto').checked,watch:w,tz:$('#sTz').value.trim()||'Australia/Adelaide'});$('#mSet').hidden=true;say('Saved.');setTimeout(load,1500)}catch(e){say(e.message)}};
+ try{await api('/api/settings',{risk:$('#sRisk').value,dayLimit:$('#sDay').value,maxOpen:$('#sMax').value,alertRank:$('#sGrade').value,autoTrade:$('#sAuto').checked,maxPerDay:$('#sPerDay').value,lossPause:$('#sPause').value,goodSessions:$('#sGood').checked,summaryHour:$('#sSum').value,watch:w,tz:$('#sTz').value.trim()||'Australia/Adelaide'});$('#mSet').hidden=true;say('Saved.');setTimeout(load,1500)}catch(e){say(e.message)}};
+$('#mSet').addEventListener('click',async e=>{if(e.target.id!=='sResume')return;try{await api('/api/settings',{...D.settings,resume:true});$('#mSet').hidden=true;say('Auto-trading restarted.');setTimeout(load,1000)}catch(err){say(err.message)}});
 $('#sOut').onclick=async()=>{await api('/api/logout',{}).catch(()=>{});showLogin()};
 
 /* phone alerts */

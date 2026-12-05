@@ -19,6 +19,12 @@ A private web app (installable on your phone) that watches gold, oil and the maj
   - a maximum number of open trades
   - an emergency "close everything" button
   - auto-trading is only allowed on the practice account
+- **Safeguards for trading while you sleep** (Settings → Auto-trading):
+  - **Most automatic trades per day** (default 4).
+  - **Pause after losses in a row:** after 2 losing trades in a row (by default), auto-trading stops until midnight, your time.
+  - **Only trade in sessions that have worked:** if signals on a market have lost money in the current session (Asia, London or New York), the app waits.
+  - **Daily summary notification** at a time you choose (default 7:00 am): overnight results, open trades and balance.
+  - Skipped trades are listed quietly in the app's Alerts, without buzzing your phone.
 
 ## Setup (about 20 minutes)
 
