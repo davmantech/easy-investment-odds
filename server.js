@@ -245,6 +245,14 @@ function performance() {
     const c = cashIn(k, k === 'all' ? null : keyOf[k](now)); s.deposits = c.filter(x => x.amount > 0).reduce((a, x) => a + x.amount, 0); s.withdrawals = c.filter(x => x.amount < 0).reduce((a, x) => a + x.amount, 0); out[k] = s; }
   return out;
 }
+function targetPlan() { // what is realistic, from the app's own recent signal history and the current settings
+  let n = 0, R = 0, days = 0;
+  for (const sym of settings.watch) { const bt = st.data[sym]?.a?.bt; if (!bt || !bt.n) continue; n += bt.n; R += bt.avgR * bt.n; days = Math.max(days, bt.days); }
+  if (!n || !days || !st.account) return null;
+  const avgR = R / n, perTradingDay = n / days * 7 / 5, trades = Math.min(perTradingDay, settings.maxPerDay), riskAmt = st.account.balance * settings.risk / 100;
+  const day = trades * avgR * riskAmt;
+  return { avgR, tradesPerDay: trades, riskAmt, day, week: day * 5, month: day * 21, basisDays: Math.round(days), basisTrades: n };
+}
 function targetReached() { // 'day' | 'week' | 'month' once a target has been reached this period (stays reached even if later trades lose)
   const now = Date.now(); st.targetsHit = st.targetsHit || {};
   for (const k of ['day', 'week', 'month']) if (st.targetsHit[k + ':' + keyOf[k](now)]) return k; return null;
@@ -309,7 +317,8 @@ async function tick(force) {
     await manageTrades();
     for (const sym of settings.watch) core.decide(sym); // groups may have changed
     if (open) {
-      const fresh = settings.watch.filter(isFresh);
+      const prio = sym => { const p = st.data[sym]?.plan, bt = st.data[sym]?.a?.bt; return (p ? p.cr * 10 : 0) + (bt && bt.n >= 15 ? Math.max(-5, Math.min(5, bt.avgR * 5)) : 0); };
+      const fresh = settings.watch.filter(isFresh).sort((a, b) => prio(b) - prio(a)); // best expected payoff first
       for (const sym of settings.watch) if (!fresh.includes(sym)) markSeen(sym);
       for (const sym of fresh) {
         const ai = st.ai[sym]; if (process.env.ANTHROPIC_API_KEY && (!ai || Date.now() - ai.ts > 36e5)) await research(sym);
@@ -349,7 +358,7 @@ function stateJSON() {
   });
   const acct = st.account ? { ...st.account, dayPL: core.todayPL(), locked: core.locked(), limitLeft: st.account.balance * settings.dayLimit / 100 + core.todayPL() } : null;
   const auto = { on: settings.autoTrade && !LIVE, today: autoToday(), pausedUntil: st.pausedUntil > Date.now() ? st.pausedUntil : 0, streak: lossStreak(), targetRest: targetPause(), reduced: settings.afterTarget !== 'stop' && settings.afterTarget !== 'continue' ? targetReached() : null };
-  return { perf: performance(), auto, mock: MOCK, live: LIVE, news: !!process.env.ANTHROPIC_API_KEY, push: !!webpush, settings, account: acct, marketOpen: core.marketOpen(), sessions: core.sessions(), lastUpdate: st.lastUpdate,
+  return { plan: targetPlan(), perf: performance(), auto, mock: MOCK, live: LIVE, news: !!process.env.ANTHROPIC_API_KEY, push: !!webpush, settings, account: acct, marketOpen: core.marketOpen(), sessions: core.sessions(), lastUpdate: st.lastUpdate,
     markets, groups: core.groups(), history: st.groups.filter(g => g.closed).slice(-20).reverse(), alerts: st.alerts.slice(0, 50), errors: st.errors.slice(0, 5), known: Object.keys(EIOCore.KNOWN).map(k => ({ sym: k, name: EIOCore.KNOWN[k].name })) };
 }
 
@@ -394,6 +403,7 @@ const server = http.createServer(async (req, res) => {
         settings.alertRank = b.alertRank == 3 ? 3 : 2; settings.autoTrade = !!b.autoTrade && !LIVE;
         settings.maxPerDay = Math.round(num(b.maxPerDay, 1, 20, settings.maxPerDay)); settings.lossPause = Math.round(num(b.lossPause, 0, 10, settings.lossPause));
         settings.targetDay = num(b.targetDay, 0, 1e7, settings.targetDay); settings.targetWeek = num(b.targetWeek, 0, 1e7, settings.targetWeek); settings.targetMonth = num(b.targetMonth, 0, 1e7, settings.targetMonth);
+        if (b.smartSize !== undefined) settings.smartSize = !!b.smartSize;
         if (['continue', 'stop', 'halfTP', 'halfBoth'].includes(b.afterTarget)) settings.afterTarget = b.afterTarget; if (b.weeklyReport !== undefined) settings.weeklyReport = !!b.weeklyReport; if (b.monthlyReport !== undefined) settings.monthlyReport = !!b.monthlyReport;
         settings.goodSessions = b.goodSessions !== undefined ? !!b.goodSessions : settings.goodSessions; settings.summaryHour = Math.round(num(b.summaryHour, -1, 23, settings.summaryHour));
         if (b.resume) st.pausedUntil = 0;

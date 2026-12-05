@@ -165,7 +165,7 @@ footer{padding:16px max(3vw,14px) 40px;max-width:1440px;margin:0 auto;font-size:
 .pt a{color:var(--accent);font-size:13px}
 </style>
 <section class="perf"><div class="card"><div class="row" style="justify-content:space-between"><h3 style="margin:0">Profit &amp; loss</h3><button id="bTargets" style="min-height:38px">Set targets</button></div><div class="ptiles" id="ptiles"></div>
-<p class="small mute" style="margin:10px 0 0">Trading results only. Deposits and withdrawals made in your OANDA account are listed but never counted as profit or loss. To add or take out money, use the OANDA app or Hub.</p></div></section>
+<div id="tplan"></div><p class="small mute" style="margin:10px 0 0">Trading results only. Deposits and withdrawals made in your OANDA account are listed but never counted as profit or loss. To add or take out money, use the OANDA app or Hub.</p></div></section>
 <footer>Easy Investment Odds reads trend, momentum, volatility, breakouts, support and resistance, time-of-day habits, the US dollar and the news, then replays its own rules over recent weeks to show how often they actually worked. Those are odds, not promises: losing trades will happen, and the stop loss on every trade keeps each loss to the amount you chose. Practise on the practice account first. This is a decision tool, not financial advice.</footer>
 </div>
 
@@ -208,6 +208,8 @@ footer{padding:16px max(3vw,14px) 40px;max-width:1440px;margin:0 auto;font-size:
  </div>
  <label class="help" style="display:flex;gap:8px;align-items:flex-start;margin-top:10px"><input type="checkbox" id="sGood" style="width:auto;min-height:0;margin-top:3px"><span><b style="color:var(--ink)">Only auto-trade in sessions that have worked</b> for that market (Asia, London or New York). If signals on a market have been losing money in the current session, the app waits.</span></label>
  <p class="help" id="sPaused"></p>
+ <h3>Trade size</h3>
+ <label class="sw"><input type="checkbox" id="sSmart" role="switch"><span class="small"><b style="color:var(--ink);font-size:15px">Smart trade size</b><br>The app sizes each trade by how good the setup is: 125% of your normal risk for high confidence on a market that has been working, 75% for medium confidence. Never more than 2% of your balance, and never bigger to catch up to a target.</span></label>
  <h3 id="tHead">Profit targets &amp; statements</h3>
  <div class="fgrid">
   <label>Daily profit target<input id="sTD" type="number" step="10" min="0" placeholder="0 = off"></label>
@@ -324,7 +326,12 @@ function renderPerf(){const P=D.perf;if(!P)return;const L={day:'Today',week:'Thi
   ${x.n?`<div class="ln mute"><span>Best ${x.best>=0?'+':''}${money(x.best)}</span><span>Worst ${money(x.worst)}</span></div>`:''}
   ${x.deposits||x.withdrawals?`<div class="ln mute"><span>${x.deposits?'Deposits +'+money(x.deposits):''}</span><span>${x.withdrawals?'Withdrawals '+money(x.withdrawals):''}</span></div>`:''}
   ${tg}<a href="/api/statement.csv?period=${k}">Download statement</a></div>`}).join('')}
-function renderLower(){renderPerf();$('#alerts').innerHTML=D.alerts.length?D.alerts.map(a=>`<li><b class="${a.dir>0?'up':a.dir<0?'down':''}">${esc(a.title)}</b> <span class="mute small">${esc(tloc(a.t))}</span><br><span class="small">${esc(a.body)}</span></li>`).join(''):'<li class="mute">No alerts yet.</li>';
+function renderPlan(){const P=D.plan,el=$('#tplan');if(!P){el.innerHTML='';return}const S=D.settings;
+ const rows=[['day','Daily',S.targetDay,P.day],['week','Weekly',S.targetWeek,P.week],['month','Monthly',S.targetMonth,P.month]].filter(r=>r[2]>0);
+ const head=`<p class="small" style="margin:12px 0 4px"><b>Target check.</b> Based on the last ${P.basisDays} days (${P.basisTrades} past signals), the method averaged ${P.avgR>=0?'+':''}${P.avgR.toFixed(2)}R per trade, about ${P.tradesPerDay.toFixed(1)} trades a day. At ${money(P.riskAmt)} risk per trade, that is roughly <b>${P.day>=0?'+':''}${money(P.day)} a day</b>, ${money(P.week)} a week, ${money(P.month)} a month. These are averages: real days swing well above and below.</p>`;
+ const body=rows.map(([k,lab,t,exp])=>{const r=exp>0?t/exp:Infinity;return `<p class="small" style="margin:2px 0">${lab} target ${money(t)}: ${exp<=0?'<b class="warn">the method has not been profitable lately, so no target is realistic right now.</b>':r<=1.2?'<b class="up">realistic</b> at your current settings.':r<=2?'<b class="warn">ambitious</b>: about '+r.toFixed(1)+'× the average. Expect to miss it often.':'<b class="down">unrealistic</b>: about '+r.toFixed(0)+'× the average. Reaching it would need far more risk than is safe; consider '+money(exp)+'.'}</p>`}).join('');
+ el.innerHTML=head+body}
+function renderLower(){renderPerf();renderPlan();$('#alerts').innerHTML=D.alerts.length?D.alerts.map(a=>`<li><b class="${a.dir>0?'up':a.dir<0?'down':''}">${esc(a.title)}</b> <span class="mute small">${esc(tloc(a.t))}</span><br><span class="small">${esc(a.body)}</span></li>`).join(''):'<li class="mute">No alerts yet.</li>';
  const h=D.history;$('#history').innerHTML=h.length?`<table class="t small"><thead><tr><th>Closed</th><th>Market</th><th>Side</th><th class="r">Result</th></tr></thead><tbody>${h.map(g=>`<tr><td>${esc(tloc(g.closedAt))}</td><td>${esc((mk(g.sym)||{name:g.sym}).name)}</td><td>${g.dir>0?'Buy':'Sell'}</td><td class="r num ${g.pl>=0?'up':'down'}">${g.pl>=0?'+':''}${money(g.pl)}</td></tr>`).join('')}</tbody></table>`:'<p class="mute small">No finished trades yet. Results appear here once trades close.</p>'}
 
 /* ---------- chart ---------- */
@@ -410,14 +417,14 @@ $('#bRefresh').onclick=async()=>{$('#bRefresh').disabled=true;try{await api('/ap
 document.addEventListener('keydown',e=>{if(e.key==='Escape'){$('#mConfirm').hidden=true;$('#mSet').hidden=true}});
 
 /* settings */
-$('#bSet').onclick=()=>{const s=D.settings;$('#sRisk').value=s.risk;$('#sDay').value=s.dayLimit;$('#sMax').value=s.maxOpen;$('#sGrade').value=String(s.alertRank);$('#sAuto').checked=s.autoTrade;$('#sAuto').disabled=D.live;$('#sTz').value=s.tz;$('#sTD').value=s.targetDay||'';$('#sTW').value=s.targetWeek||'';$('#sTM').value=s.targetMonth||'';$('#sAfter').value=s.afterTarget||'stop';$('#sWR').checked=s.weeklyReport;$('#sMR').checked=s.monthlyReport;
+$('#bSet').onclick=()=>{const s=D.settings;$('#sRisk').value=s.risk;$('#sDay').value=s.dayLimit;$('#sMax').value=s.maxOpen;$('#sGrade').value=String(s.alertRank);$('#sAuto').checked=s.autoTrade;$('#sAuto').disabled=D.live;$('#sTz').value=s.tz;$('#sTD').value=s.targetDay||'';$('#sTW').value=s.targetWeek||'';$('#sTM').value=s.targetMonth||'';$('#sAfter').value=s.afterTarget||'stop';$('#sSmart').checked=s.smartSize!==false;$('#sWR').checked=s.weeklyReport;$('#sMR').checked=s.monthlyReport;
  const cur=D.account?D.account.currency:'AUD';for(const [id,t] of [['#sTD','Daily'],['#sTW','Weekly'],['#sTM','Monthly']])$(id).previousSibling.textContent=`${t} profit target (${cur})`;$('#sPerDay').value=s.maxPerDay;$('#sPause').value=String(s.lossPause);$('#sGood').checked=s.goodSessions;
  $('#sSum').innerHTML='<option value="-1">Off</option>'+Array.from({length:24},(_,h)=>`<option value="${h}">${String(h).padStart(2,'0')}:00</option>`).join('');$('#sSum').value=String(s.summaryHour);
  $('#sPaused').innerHTML=D.auto&&D.auto.pausedUntil?`Auto-trading is paused until ${esc(tloc(D.auto.pausedUntil))}. <button id="sResume" type="button" style="min-height:34px">Restart it now</button>`:'';
  $('#sWatch').innerHTML=D.known.map(k=>`<label><input type="checkbox" value="${esc(k.sym)}" ${s.watch.includes(k.sym)?'checked':''}>${esc(k.name)}</label>`).join('');$('#mSet').hidden=false};
 $('#sNo').onclick=()=>{$('#mSet').hidden=true};
 $('#sYes').onclick=async()=>{const w=[...document.querySelectorAll('#sWatch input:checked')].map(i=>i.value);if(w.length>10){say('Pick up to 10 markets.');return}
- try{await api('/api/settings',{risk:$('#sRisk').value,dayLimit:$('#sDay').value,maxOpen:$('#sMax').value,alertRank:$('#sGrade').value,autoTrade:$('#sAuto').checked,targetDay:+$('#sTD').value||0,targetWeek:+$('#sTW').value||0,targetMonth:+$('#sTM').value||0,afterTarget:$('#sAfter').value,weeklyReport:$('#sWR').checked,monthlyReport:$('#sMR').checked,maxPerDay:$('#sPerDay').value,lossPause:$('#sPause').value,goodSessions:$('#sGood').checked,summaryHour:$('#sSum').value,watch:w,tz:$('#sTz').value.trim()||'Australia/Adelaide'});$('#mSet').hidden=true;say('Saved.');setTimeout(load,1500)}catch(e){say(e.message)}};
+ try{await api('/api/settings',{risk:$('#sRisk').value,dayLimit:$('#sDay').value,maxOpen:$('#sMax').value,alertRank:$('#sGrade').value,autoTrade:$('#sAuto').checked,targetDay:+$('#sTD').value||0,targetWeek:+$('#sTW').value||0,targetMonth:+$('#sTM').value||0,afterTarget:$('#sAfter').value,smartSize:$('#sSmart').checked,weeklyReport:$('#sWR').checked,monthlyReport:$('#sMR').checked,maxPerDay:$('#sPerDay').value,lossPause:$('#sPause').value,goodSessions:$('#sGood').checked,summaryHour:$('#sSum').value,watch:w,tz:$('#sTz').value.trim()||'Australia/Adelaide'});$('#mSet').hidden=true;say('Saved.');setTimeout(load,1500)}catch(e){say(e.message)}};
 $('#mSet').addEventListener('click',async e=>{if(e.target.id!=='sResume')return;try{await api('/api/settings',{...D.settings,resume:true});$('#mSet').hidden=true;say('Auto-trading restarted.');setTimeout(load,1000)}catch(err){say(err.message)}});
 document.addEventListener('change',async e=>{if(e.target.id!=='autoSw')return;const on=e.target.checked;
  if(on&&!confirm2()){e.target.checked=false;return}

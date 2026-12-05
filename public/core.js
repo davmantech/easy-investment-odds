@@ -22,7 +22,7 @@ const KNOWN={
  'NZD_USD':{name:'Kiwi dollar / US dollar',unit:'Kiwi dollars',base:.59,vol:.0005,fx:1}};
 const DEFAULT_SETTINGS={tz:'Australia/Adelaide',risk:1,dayLimit:3,maxOpen:2,alertRank:2,autoTrade:false,confirm:true,
  maxPerDay:4,lossPause:2,goodSessions:true,summaryHour:7,
- targetDay:0,targetWeek:0,targetMonth:0,afterTarget:'stop',weeklyReport:true,monthlyReport:true,
+ targetDay:0,targetWeek:0,targetMonth:0,afterTarget:'stop',smartSize:true,weeklyReport:true,monthlyReport:true,
  watch:['XAU_USD','WTICO_USD','EUR_USD','GBP_USD','USD_JPY','AUD_USD']};
 
 function EIOCore(env){
@@ -126,6 +126,8 @@ function EIOCore(env){
   const R=st.reduce;if(p.dir&&R)warn.push(R.size<1?'Profit target reached: aiming for smaller profits with half-size trades':'Profit target reached: aiming for smaller, quicker profits');
   if(p.dir){const risk=1.5*L.atr,tf=R?R.tp:1;Object.assign(p,{entry:price,risk,sl:price-dir*risk,tp1:price+dir*1.5*risk*tf,tp2:price+dir*3*risk*tf,reduced:R||null});
    const acct=st.account;p.riskAmt=acct?acct.balance*S().risk/100:null;const usdPer=st.fxUSD;const q=quoteToUSD(sym,price);
+   if(p.riskAmt&&S().smartSize&&p.go){ // size by setup quality only, never by distance from a target
+    const good=hist&&bt.avgR>=.3,m=cr>=3&&good?1.25:cr>=3?1:.75;p.sizeMult=m;p.riskAmt=Math.min(p.riskAmt*m,acct.balance*.02)}
    if(p.riskAmt&&usdPer&&q){if(R&&R.size<1)p.riskAmt*=R.size;const u=Math.floor(p.riskAmt*usdPer/(risk*q));p.half=Math.floor(u/2);p.units=p.half>=1?p.half*2:u}
    if(p.go&&!(p.units>=1)){p.go=false;p.action='Too small to trade';p.sub=`Your risk per trade is too small for even 1 unit of ${m.name}.`;p.cls='mute'}}
   d.plan=p;return p}
@@ -138,6 +140,7 @@ function EIOCore(env){
    lines.push(`Take profit on the first at <b>${L(p.tp1)}</b> and on the second at <b>${L(p.tp2)}</b>.`);
    lines.push('When the first one closes in profit, <b>move the second one\'s stop to your entry price</b> automatically, so it can\'t lose.');}
   else{lines.push(`Open one <b>${side}</b> trade on ${m.name} of <b>${u(p.units)}</b> at about ${L(p.entry)}.`);lines.push(`Stop loss <b>${L(p.sl)}</b> (you lose about ${money(p.riskAmt)} if hit), take profit <b>${L(p.tp1)}</b>.`)}
+  if(p.sizeMult&&p.sizeMult!==1)lines.push(`<span class="mute">Trade size: ${Math.round(p.sizeMult*100)}% of your normal, because this is a ${p.conf.toLowerCase()}-confidence setup${p.sizeMult>1?' on a market where the method has been working':''}.</span>`);
   if(p.reduced)lines.push(p.reduced.size<1?'<span class="warn">Profit target reached, so this trade is half size with take-profits 50% closer.</span>':'<span class="warn">Profit target reached, so the take-profits are 50% closer (same size).</span>');
   lines.push('Close anything still open after 24 hours, and warn you if the market turns against you.');
   if(p.dir<0)lines.push('<span class="mute">A SELL (also called "short") makes money if the price falls.</span>');
