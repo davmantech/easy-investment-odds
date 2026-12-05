@@ -31,12 +31,19 @@ let vapid = saved.vapid || null;
 if (webpush) { if (!vapid) vapid = webpush.generateVAPIDKeys(); webpush.setVapidDetails('mailto:' + (process.env.CONTACT_EMAIL || 'owner@example.com'), vapid.publicKey, vapid.privateKey); }
 let saveT = null;
 function save() { clearTimeout(saveT); saveT = setTimeout(() => {
-  const o = { settings, pausedUntil: st.pausedUntil, summaryDay: st.summaryDay, ai: st.ai, groups: st.groups.slice(-200), alerts: st.alerts.slice(0, 100), last: st.last, lastAlert: st.lastAlert, subs: st.subs, dayKey: st.dayKey, dayStart: st.dayStart, secret, vapid };
+  const o = { acctKey: ACCT_KEY, settings, pausedUntil: st.pausedUntil, summaryDay: st.summaryDay, ai: st.ai, groups: st.groups.slice(-200), alerts: st.alerts.slice(0, 100), last: st.last, lastAlert: st.lastAlert, subs: st.subs, dayKey: st.dayKey, dayStart: st.dayStart, secret, vapid };
   fs.writeFile(FILE + '.tmp', JSON.stringify(o), e => { if (!e) fs.rename(FILE + '.tmp', FILE, () => {}); });
 }, 300); }
 save();
 
 const core = EIOCore({ S: () => settings, st });
+// Start fresh when the broker account changes (e.g. practice -> live): old trades, daily P/L and pauses belong to the old account.
+const ACCT_KEY = MOCK ? 'mock' : `${process.env.OANDA_ENV === 'live' ? 'live' : 'practice'}:${process.env.OANDA_ACCOUNT_ID || ''}`;
+if (saved.acctKey && saved.acctKey !== ACCT_KEY) {
+  for (const g of st.groups) if (!g.closed) { g.closed = true; g.closedAt = Date.now(); g.flags = { ...(g.flags || {}), closedBy: 'belonged to the previous account' }; }
+  st.dayKey = null; st.dayStart = null; st.pausedUntil = 0; st.last = {}; st.lastAlert = {};
+  if (process.env.OANDA_ENV === 'live') settings.autoTrade = false;
+}
 const broker = MOCK ? new MockOanda({ known: EIOCore.KNOWN }) : new Oanda({ token: process.env.OANDA_TOKEN, accountId: process.env.OANDA_ACCOUNT_ID, env: process.env.OANDA_ENV });
 const LIVE = broker.env === 'live';
 const log = (...a) => console.log(new Date().toISOString(), ...a);
