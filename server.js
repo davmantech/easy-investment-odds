@@ -363,7 +363,7 @@ async function tick(force) {
 
 // ---------- state for the app ----------
 function chartFor(sym) {
-  const d = st.data[sym]; if (!d || !d.a) return null; const a = d.a, N = 120, out = {};
+  const d = st.data[sym]; if (!d || !d.a) return null; const a = d.a, out = {}; let N = 200; // 15m: ~2 days, 1h: ~8 days, 4h: ~33 days of history to slide back through
   const pack = (bars, e20, e50, extra) => { const s0 = Math.max(0, bars.length - N); return { b: bars.slice(s0).map(x => [x.t, x.o, x.h, x.l, x.c]), e20: e20.slice(s0), e50: e50.slice(s0), ...(extra ? extra(s0) : {}) }; };
   out['15m'] = pack(a.bars, a.e20, a.e50, s0 => ({ sc: a.scores.slice(s0).map(x => x ? [Math.round(x.score), +x.rsi.toFixed(0), +x.adx.toFixed(0), x.atr] : null) }));
   out['1h'] = pack(a.H1.bars, a.h1e20, a.h1e50); out['4h'] = pack(a.H4.bars, a.h4e20, a.h4e50);
@@ -426,7 +426,7 @@ const server = http.createServer(async (req, res) => {
         const sym = String(url.searchParams.get('sym') || ''); if (!settings.watch.includes(sym)) return send(res, 404, { error: 'Unknown market' });
         const tf = String(url.searchParams.get('tf') || '2m'), gran = { '2m': 'M2', '5m': 'M5', '10m': 'M10' }[tf]; if (!gran) return send(res, 400, { error: 'Unknown timeframe' });
         st.small = st.small || {}; const key = sym + ':' + tf, c = st.small[key];
-        if (!c || Date.now() - c.t > 20000) { try { st.small[key] = { t: Date.now(), b: (await broker.candles(sym, 150, gran)).map(x => [x.t, x.o, x.h, x.l, x.c]) }; } catch (e) { return send(res, 502, { error: `Could not load ${tf} prices: ` + e.message }); } }
+        if (!c || Date.now() - c.t > 20000) { try { st.small[key] = { t: Date.now(), b: (await broker.candles(sym, { M2: 760, M5: 320, M10: 170 }[gran], gran)).map(x => [x.t, x.o, x.h, x.l, x.c]) }; } catch (e) { return send(res, 502, { error: `Could not load ${tf} prices: ` + e.message }); } }
         return send(res, 200, { b: st.small[key].b });
       }
       if (p === '/api/push/key') return send(res, 200, { key: vapid ? vapid.publicKey : null });
