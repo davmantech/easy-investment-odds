@@ -122,7 +122,7 @@ main{display:grid;grid-template-columns:330px minmax(0,1fr);gap:16px;padding:0 m
 .newsline{margin-top:12px;padding:10px 12px;border-radius:10px;background:var(--bg);font-size:14px}
 .flag{border-left:4px solid var(--warn);padding:8px 12px;background:var(--bg);border-radius:0 8px 8px 0;margin-top:10px;font-weight:600}
 .bigbtn{min-height:56px;font-size:18px;padding:0 26px}
-.tfs{display:flex;gap:6px}.tfs button{min-height:38px;padding:0 12px}.tfs button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.tfs{display:flex;gap:5px;flex-wrap:wrap}.tfs button{min-height:38px;padding:0 10px}.tfs button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
 .fig{position:relative;min-height:360px;background:var(--panel);border:1px solid var(--line);border-radius:14px;overflow:hidden}
 .fig>canvas{position:absolute;inset:0;width:100%;height:100%}#hov{cursor:crosshair;touch-action:pan-y}
 @media(max-width:600px){.fig{min-height:280px}}
@@ -340,8 +340,8 @@ function renderDetail(){const el=$('#detail'),x=mk(st.sel);if(!x){el.innerHTML='
   ${news}
   ${x.tap?`<h3 style="margin-top:18px">One tap and the app will:</h3><ol class="steps">${x.tap.map(l=>`<li>${l}</li>`).join('')}</ol><button class="pri bigbtn" id="bPlace">Place this trade</button>`:''}
  </div>
- <div class="row" style="justify-content:space-between"><span class="small mute">Dashed lines = the plan (entry, stop, targets). Hover or tap anything on the chart for details.</span>
-  <div class="tfs" role="group" aria-label="Chart timeframe">${['15m','1h','4h'].map(t=>`<button data-tf="${t}" aria-pressed="${st.tf===t}">${t}</button>`).join('')}</div></div>
+ <div class="row" style="justify-content:space-between"><span class="small mute">${D.marketOpen&&x.open!==false?'<span class="dot on" style="display:inline-block;vertical-align:middle"></span> Live <b class="num" id="livePx" style="color:var(--ink)">'+fp(x.price)+'</b> · ':''}Dashed lines = the plan. Tap the chart for details.</span>
+  <div class="tfs" role="group" aria-label="Chart timeframe">${['2m','5m','10m','15m','1h','4h'].map(t=>`<button data-tf="${t}" aria-pressed="${st.tf===t}">${t}</button>`).join('')}</div></div>
  <div class="fig"><canvas id="chart" aria-label="Price chart"></canvas><canvas id="hov" aria-hidden="true"></canvas><div class="tip" id="tip" hidden></div></div>
  <details class="expert" id="expert" ${st.expert?'open':''}><summary>Expert details: indicators, track record, time-of-day patterns, full news report</summary><div class="grid2">${expertHTML(x)}</div></details>`;
  $('#expert').addEventListener('toggle',e=>{st.expert=e.target.open});
@@ -383,9 +383,23 @@ function renderLower(){renderPerf();renderPlan();$('#alerts').innerHTML=D.alerts
 
 /* ---------- chart ---------- */
 let G=null;
+/* ---------- live prices and 2-minute candles ---------- */
+st.small={};let smBusy=false;const isSmall=tf=>tf==='2m'||tf==='5m'||tf==='10m';
+async function loadSmall(){if(smBusy||!st.sel||!isSmall(st.tf))return;smBusy=true;const sym=st.sel,tf=st.tf;try{const j=await api(`/api/candles?sym=${encodeURIComponent(sym)}&tf=${tf}`);const c=j.b.map(b=>b[4]);st.small[sym+':'+tf]={b:j.b,e20:EIO.ema(c,20),e50:EIO.ema(c,50),t:Date.now()};if(st.tf===tf&&st.sel===sym)drawChart()}catch(e){say(e.message)}finally{smBusy=false}}
+function applyLive(sym,mid){const x=mk(sym);if(!x||!mid)return;x.price=mid;
+ const el=document.querySelector(`.wc[data-sym="${CSS.escape(sym)}"] .px`);if(el){const old=+el.dataset.v||mid;el.textContent=fp(mid);el.dataset.v=mid;el.style.color=mid>old?'var(--up)':mid<old?'var(--down)':'';clearTimeout(el._t);el._t=setTimeout(()=>{el.style.color=''},900)}
+ const dur={'2m':12e4,'5m':3e5,'10m':6e5,'15m':9e5,'1h':36e5,'4h':144e5},now=Date.now();
+ for(const tf of ['15m','1h','4h','2m','5m','10m']){const ch=isSmall(tf)?st.small[sym+':'+tf]:x.chart&&x.chart[tf];if(!ch||!ch.b.length)continue;const last=ch.b[ch.b.length-1];
+  if(now>=last[0]+dur[tf]&&isSmall(tf)){ch.b.push([Math.floor(now/dur[tf])*dur[tf],last[4],Math.max(last[4],mid),Math.min(last[4],mid),mid]);ch.b.shift();const c=ch.b.map(b=>b[4]);ch.e20=EIO.ema(c,20);ch.e50=EIO.ema(c,50)}
+  else{last[2]=Math.max(last[2],mid);last[3]=Math.min(last[3],mid);last[4]=mid}}}
+async function livePoll(){if(document.hidden||!D||!D.marketOpen)return;try{const j=await api('/api/live');for(const [k,v] of Object.entries(j.prices||{}))applyLive(k,v.mid);
+ {const sm=st.small[st.sel+':'+st.tf];if(isSmall(st.tf)&&sm&&Date.now()-sm.t>30000)loadSmall()}
+ const tipOpen=$('#tip')&&!$('#tip').hidden;if(!tipOpen)drawChart();const lp=$('#livePx');if(lp){const x=mk(st.sel);if(x)lp.textContent=fp(x.price)}}catch(e){}}
+setInterval(livePoll,4000);
 function drawChart(){const cv=$('#chart');if(!cv)return;const box=cv.parentElement,W=box.clientWidth,H=box.clientHeight,dpr=window.devicePixelRatio||1;
  cv.width=W*dpr;cv.height=H*dpr;const g=cv.getContext('2d');g.setTransform(dpr,0,0,dpr,0,0);g.clearRect(0,0,W,H);
- const x0=mk(st.sel);if(!x0||!x0.chart)return;const ch=x0.chart[st.tf],p=x0.plan;
+ const x0=mk(st.sel);if(!x0||!x0.chart)return;const p=x0.plan;let ch=x0.chart[st.tf];
+ if(isSmall(st.tf)){const sm=st.small[st.sel+':'+st.tf];if(!sm){g.fillStyle=color('#cMute');g.font='14px Inter,sans-serif';g.fillText(`Loading ${st.tf} prices…`,16,28);loadSmall();return}ch=sm}
  const C={up:color('#cUp'),dn:color('#cDown'),ink:color('#cInk'),mute:color('#cMute'),line:color('#cLine'),acc:color('#cAcc'),warn:color('#cWarn')};
  const all=ch.b,N=Math.min(all.length,W<520?60:110),s0=all.length-N,vis=all.slice(s0).map(b=>({t:b[0],o:b[1],h:b[2],l:b[3],c:b[4]}));
  const E1=ch.e20.slice(s0),E2=ch.e50.slice(s0),SC=ch.sc?ch.sc.slice(s0):null;
@@ -395,7 +409,7 @@ function drawChart(){const cv=$('#chart');if(!cv)return;const box=cv.parentEleme
  const Rm=W<520?84:104,T=14,B=26,Lm=8,pw=W-Lm-Rm,ph=H-T-B,x=i=>Lm+(i+.5)*pw/N,y=v=>T+(hi-v)/(hi-lo)*ph;
  g.font='12px Inter,sans-serif';g.textBaseline='middle';
  for(let k=0;k<=4;k++){const v=lo+(hi-lo)*k/4,yy=y(v);g.strokeStyle=C.line;g.lineWidth=1;g.beginPath();g.moveTo(Lm,yy);g.lineTo(Lm+pw,yy);g.stroke();g.fillStyle=C.mute;g.fillText(fp(v,hi),Lm+pw+6,yy)}
- g.textBaseline='top';const step=Math.ceil(N/(W<520?3:5));for(let i=0;i<N;i+=step){g.fillStyle=C.mute;{const lab=new Date(vis[i].t).toLocaleString('en-AU',st.tf==='15m'?{timeZone:D.settings.tz,hour:'2-digit',minute:'2-digit'}:{timeZone:D.settings.tz,day:'numeric',month:'short'}),lw=g.measureText(lab).width;g.fillText(lab,Math.max(Lm,Math.min(x(i)-lw/2,Lm+pw-lw)),H-B+8)}}
+ g.textBaseline='top';const step=Math.ceil(N/(W<520?3:5));for(let i=0;i<N;i+=step){g.fillStyle=C.mute;{const lab=new Date(vis[i].t).toLocaleString('en-AU',(st.tf==='15m'||isSmall(st.tf))?{timeZone:D.settings.tz,hour:'2-digit',minute:'2-digit'}:{timeZone:D.settings.tz,day:'numeric',month:'short'}),lw=g.measureText(lab).width;g.fillText(lab,Math.max(Lm,Math.min(x(i)-lw/2,Lm+pw-lw)),H-B+8)}}
  const cw=Math.max(1,pw/N*.62);
  vis.forEach((b,i)=>{const col=b.c>=b.o?C.up:C.dn;g.strokeStyle=col;g.fillStyle=col;g.beginPath();g.moveTo(x(i),y(b.h));g.lineTo(x(i),y(b.l));g.stroke();const y1=y(Math.max(b.o,b.c)),y2=y(Math.min(b.o,b.c));g.fillRect(x(i)-cw/2,y1,cw,Math.max(1,y2-y1))});
  [[E1,C.acc],[E2,C.warn]].forEach(([E,col])=>{g.strokeStyle=col;g.lineWidth=1.6;g.beginPath();let on=false;for(let i=0;i<N;i++){const v=E[i];if(v==null||isNaN(v)){on=false;continue}on?g.lineTo(x(i),y(v)):g.moveTo(x(i),y(v));on=true}g.stroke()});
@@ -430,7 +444,7 @@ function onHover(e){const cv=$('#hov'),tip=$('#tip');if(!G||!cv||G.sym!==st.sel)
   html=`<b class="h">${info[0]}</b>${rows([['Price',fp(v,last)],['Distance',lab==='Entry'?'–':fp(dist,last)+(pip?` (${(dist/pip).toFixed(1)} pips)`:` (${(dist/P.entry*100).toFixed(2)}%)`)]])}<p>${esc(info[1])}</p>`}
  else if(mk2){html=`<b class="h ${mk2.R>0?'up':'down'}">Past ${mk2.kind==='rebound'?'rebound ':''}${mk2.dir>0?'BUY':'SELL'} signal</b>${rows([['Time',esc(tloc(mk2.t))],['Result',(mk2.R>=0?'+':'')+mk2.R.toFixed(2)+'R',mk2.R>0?'up':'down'],['At your risk',(mk2.R>=0?'+':'−')+money(Math.abs(mk2.R)*(D.account?D.account.balance*D.settings.risk/100:0)).replace('−','')]])}<p>${mk2.R>=2?'Hit both targets.':mk2.R>0?'Reached target 1; the rest closed at entry or on time.':mk2.R<=-1?'Hit the stop loss.':'Closed after 24 hours.'}</p>`}
  else if(onE){const [nm,v,n]=onE,above=last>v;html=`<b class="h">${nm} line</b>${rows([['Value',fp(v,last)],['Price vs line',`${above?'above':'below'} by ${Math.abs((last/v-1)*100).toFixed(2)}%`,above?'up':'down']])}<p>Average of the last ${n} candles. ${n===20?'Short-term trend.':'Medium-term trend: EMA20 above it means up, below means down.'}</p>`}
- else{const pb=G.vis[i-1],ch=(b.c/b.o-1)*100,pat=candlePattern(b,pb),dur={'15m':9e5,'1h':36e5,'4h':144e5}[G.tf];
+ else{const pb=G.vis[i-1],ch=(b.c/b.o-1)*100,pat=candlePattern(b,pb),dur={'2m':12e4,'5m':3e5,'10m':6e5,'15m':9e5,'1h':36e5,'4h':144e5}[G.tf];
   const tl=new Date(b.t).toLocaleString('en-AU',{timeZone:D.settings.tz,weekday:'short',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})+'–'+new Date(b.t+dur).toLocaleTimeString('en-AU',{timeZone:D.settings.tz,hour:'2-digit',minute:'2-digit'});
   const rw=[['Open',fp(b.o,last)],['High',fp(b.h,last)],['Low',fp(b.l,last)],['Close',fp(b.c,last)],['Change',(ch>=0?'+':'')+ch.toFixed(3)+'%',ch>=0?'up':'down'],['Range',fp(b.h-b.l,last)+(pip?` (${((b.h-b.l)/pip).toFixed(1)} pips)`:'')]];
   const sc=G.SC&&G.SC[i];if(sc){const gr=core.grade(sc[0]);rw.push(['Score then',`${sc[0]>=0?'+':''}${sc[0]}${core.RANK[gr]?` (${sc[0]>0?'BUY':'SELL'} ${gr})`:''}`,sc[0]>0?'up':sc[0]<0?'down':''],['RSI / ADX',`${sc[1]} / ${sc[2]}`]);if(sc[3])rw.push(['Size vs normal',((b.h-b.l)/sc[3]).toFixed(1)+'× ATR'])}
@@ -453,7 +467,7 @@ $('#bKill').onclick=async()=>{if(!$('#bKill').dataset.armed){$('#bKill').dataset
 document.addEventListener('click',async e=>{
  const t=e.target.closest('[data-sym],[data-go],[data-tf],[data-close],#bPlace,#doAI,#doAI2');if(!t)return;
  if(t.dataset.sym||t.dataset.go){st.sel=t.dataset.sym||t.dataset.go;history.replaceState(null,'','#'+st.sel);renderWatch();renderDetail();if(t.dataset.go||innerWidth<900)$('#detail').scrollIntoView({behavior:'smooth'})}
- else if(t.dataset.tf){st.tf=t.dataset.tf;renderDetail()}
+ else if(t.dataset.tf){st.tf=t.dataset.tf;renderDetail();if(isSmall(st.tf))loadSmall()}
  else if(t.dataset.close){if(t.dataset.armed){t.disabled=true;try{await api('/api/close',{id:t.dataset.close});say('Trade closed.');await load()}catch(err){say(err.message)}}else{t.dataset.armed=1;t.textContent='Tap again to confirm'}}
  else if(t.id==='bPlace')openConfirm();
  else if(t.id==='doAI'||t.id==='doAI2'){t.disabled=true;t.textContent='Checking the news… (up to a minute)';try{await api('/api/research',{sym:st.sel});await load()}catch(err){say(err.message)}}});

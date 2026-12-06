@@ -375,7 +375,7 @@ function stateJSON() {
   const markets = settings.watch.map(sym => {
     const d = st.data[sym] || {}, m = core.meta(sym), a = d.a, p = d.plan;
     let price = null, chg = null; if (a) { const c = a.s.c, n = a.n; price = c[n - 1]; chg = (c[n - 1] / c[Math.max(0, n - 97)] - 1) * 100; }
-    const sOpen = core.marketOpen(null, sym);
+    const sOpen = (MOCK && !process.env.MOCK_CLOSED) || core.marketOpen(null, sym);
     return { open: sOpen, opensLabel: sOpen ? null : core.openLabel(core.nextOpen(null, sym)), sym, name: m.name, unit: m.unit, fx: m.fx, price, chg, err: d.err || null, ts: d.ts || null, spread: d.spread,
       plan: p || null, tap: p && p.go ? core.tapText(p) : null,
       bt: a ? { n: a.bt.n, winRate: a.bt.winRate, avgR: a.bt.avgR, pf: isFinite(a.bt.pf) ? a.bt.pf : 99, maxDD: a.bt.maxDD, days: a.bt.days } : null,
@@ -387,9 +387,9 @@ function stateJSON() {
   const wkNow = weekOf(Date.now()), lastWk = weekOf(Date.now() - 7 * 864e5), sw = stats(closedIn('week', wkNow));
   const sweep = { on: settings.sweepOn, pct: settings.sweepPct, last: st.sweep, thisWeekPL: sw.pl, projected: sw.pl > 0 ? Math.floor(sw.pl * settings.sweepPct / 100) : 0,
     withdrawnSince: st.sweep ? st.cash.filter(c => c.amount < 0 && c.t >= st.sweep.at).reduce((a, c) => a - c.amount, 0) : 0, lastWeekKey: lastWk };
-  const mOpen = core.marketOpen(), nOpen = mOpen ? null : Math.min(...settings.watch.map(s => core.nextOpen(null, s)));
+  const mOpen = (MOCK && !process.env.MOCK_CLOSED) || core.marketOpen(), nOpen = mOpen ? null : Math.min(...settings.watch.map(s => core.nextOpen(null, s)));
   const marketInfo = { open: mOpen, nextOpen: nOpen, nextOpenLabel: nOpen ? core.openLabel(nOpen) : null, weekend: !mOpen && core.isWeekendClose() };
-  return { marketInfo, sweep, plan: targetPlan(), perf: performance(), auto, mock: MOCK, live: LIVE, news: !!process.env.ANTHROPIC_API_KEY, push: !!webpush, settings, account: acct, marketOpen: core.marketOpen(), sessions: core.sessions(), lastUpdate: st.lastUpdate,
+  return { marketInfo, sweep, plan: targetPlan(), perf: performance(), auto, mock: MOCK, live: LIVE, news: !!process.env.ANTHROPIC_API_KEY, push: !!webpush, settings, account: acct, marketOpen: (MOCK && !process.env.MOCK_CLOSED) || core.marketOpen(), sessions: core.sessions(), lastUpdate: st.lastUpdate,
     markets, groups: core.groups(), history: st.groups.filter(g => g.closed).slice(-20).reverse(), alerts: st.alerts.slice(0, 50), errors: st.errors.slice(0, 5), known: Object.keys(EIOCore.KNOWN).map(k => ({ sym: k, name: EIOCore.KNOWN[k].name })) };
 }
 
@@ -421,6 +421,14 @@ const server = http.createServer(async (req, res) => {
       if (p === '/api/statement.csv') { const k = ['day', 'week', 'month', 'all'].includes(url.searchParams.get('period')) ? url.searchParams.get('period') : 'all';
         res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Disposition': `attachment; filename="Easy-Investment-Odds-statement-${k}-${localDay()}.csv"` }); return res.end(statementCSV(k)); }
       if (p === '/api/logout') return send(res, 200, { ok: true }, { 'Set-Cookie': 'eio=; Path=/; Max-Age=0' });
+      if (p === '/api/live') return send(res, 200, { t: st.liveAt || 0, prices: st.live || {} });
+      if (p === '/api/candles') {
+        const sym = String(url.searchParams.get('sym') || ''); if (!settings.watch.includes(sym)) return send(res, 404, { error: 'Unknown market' });
+        const tf = String(url.searchParams.get('tf') || '2m'), gran = { '2m': 'M2', '5m': 'M5', '10m': 'M10' }[tf]; if (!gran) return send(res, 400, { error: 'Unknown timeframe' });
+        st.small = st.small || {}; const key = sym + ':' + tf, c = st.small[key];
+        if (!c || Date.now() - c.t > 20000) { try { st.small[key] = { t: Date.now(), b: (await broker.candles(sym, 150, gran)).map(x => [x.t, x.o, x.h, x.l, x.c]) }; } catch (e) { return send(res, 502, { error: `Could not load ${tf} prices: ` + e.message }); } }
+        return send(res, 200, { b: st.small[key].b });
+      }
       if (p === '/api/push/key') return send(res, 200, { key: vapid ? vapid.publicKey : null });
       if (req.method !== 'POST') return send(res, 405, { error: 'Method not allowed' });
       const b = await body(req);
@@ -465,4 +473,10 @@ const server = http.createServer(async (req, res) => {
 server.listen(PORT, () => {
   log(`Easy Investment Odds on port ${PORT} — ${MOCK ? 'SIMULATOR' : broker.env.toUpperCase() + ' account'}`);
   tick(true); setInterval(tick, TICK_MS);
+  // live prices every 4 seconds while any market is open (one light request for all markets)
+  setInterval(async () => {
+    if (!((MOCK && !process.env.MOCK_CLOSED) || core.marketOpen())) return;
+    try { const pr = await broker.pricing(settings.watch); st.live = {}; for (const [k, v] of Object.entries(pr)) st.live[k] = { mid: v.mid, bid: v.bid, ask: v.ask }; st.liveAt = Date.now(); }
+    catch (e) { /* the 2-minute refresh still runs */ }
+  }, 4000);
 });
