@@ -81,6 +81,7 @@ header{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;justify-cont
 <div class="riskbar" id="riskbar"></div>
 <div class="banner" id="lockBanner" hidden></div>
 <div class="banner" id="errBanner" hidden style="background:var(--warn)"></div>
+<div class="banner" id="offBanner" hidden role="status" style="background:var(--steel);color:var(--ink)"></div>
 
 <style>
 .wrap{max-width:1440px;margin:0 auto;padding:16px max(3vw,14px);display:grid;gap:16px}
@@ -279,13 +280,14 @@ const core=EIOCore({S:()=>D?D.settings:EIOCore.DEFAULT_SETTINGS,st});
 const {fp,money,tloc,hLab,activity,sigH,hourNow,hKey,etWd,WD}=core;
 const color=id=>getComputedStyle($(id)).color;
 
-async function api(path,body){const r=await fetch(path,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{});
- const j=await r.json().catch(()=>({}));if(r.status===401&&path!=='/api/login'){showLogin();throw new Error('Please log in')}if(!r.ok)throw new Error(j.error||'Something went wrong');return j}
-function say(msg){let t=$('#toastx');if(!t){t=document.createElement('div');t.id='toastx';t.className='toast';t.setAttribute('role','status');document.body.appendChild(t)}t.textContent=msg;t.hidden=false;clearTimeout(say.t);say.t=setTimeout(()=>{t.hidden=true},6000)}
+async function api(path,body){let r;try{r=await fetch(path,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})}catch(e){setOffline(true);const err=new Error("Can't reach the app right now");err.net=true;throw err}
+ const j=await r.json().catch(()=>({}));if(r.status===401&&path!=='/api/login'){showLogin();throw new Error('Please log in')}if(!r.ok){if(r.status>=502&&r.status<=504){setOffline(true);const err=new Error("Can't reach the app right now");err.net=true;throw err}throw new Error(j.error||'Something went wrong')}return j}
+function say(msg){if(msg==="Can't reach the app right now")return;let t=$('#toastx');if(!t){t=document.createElement('div');t.id='toastx';t.className='toast';t.setAttribute('role','status');document.body.appendChild(t)}t.textContent=msg;t.hidden=false;clearTimeout(say.t);say.t=setTimeout(()=>{t.hidden=true},6000)}
 function showLogin(){$('#app').hidden=true;$('#login').hidden=false;$('#pw').focus()}
 $('#loginForm').addEventListener('submit',async e=>{e.preventDefault();$('#loginErr').textContent='';try{await api('/api/login',{password:$('#pw').value});$('#pw').value='';start()}catch(err){$('#loginErr').textContent=err.message}});
 
-async function load(){try{D=await api('/api/state');st.acct=D.account;st.account=D.account?{...D.account}:null;st.groups=D.groups;if(!st.sel||!D.markets.some(m=>m.sym===st.sel))st.sel=(location.hash.slice(1)&&D.markets.some(m=>m.sym===location.hash.slice(1)))?location.hash.slice(1):D.markets[0]?.sym;render()}catch(e){if(e.message!=='Please log in')say(e.message)}}
+async function load(){try{D=await api('/api/state');st.acct=D.account;st.account=D.account?{...D.account}:null;st.groups=D.groups;if(!st.sel||!D.markets.some(m=>m.sym===st.sel))st.sel=(location.hash.slice(1)&&D.markets.some(m=>m.sym===location.hash.slice(1)))?location.hash.slice(1):D.markets[0]?.sym;render();setOffline(false)}catch(e){if(e.net||/^5\d\d$/.test(String(e.status||'')))setOffline(true);else if(e.message!=='Please log in')say(e.message)}}
+function setOffline(on){const b=$('#offBanner');if(!b)return;if(on){b.hidden=false;b.textContent="Can't reach the app right now (it may be restarting after an update, or your internet dropped). Retrying automatically. Your trades are safe: stops and targets are held by OANDA."}else b.hidden=true}
 var start=function(){$('#login').hidden=true;$('#app').hidden=false;load();clearInterval(start.t);start.t=setInterval(load,D&&D.mock?8000:15000)};
 
 /* ---------- render ---------- */
