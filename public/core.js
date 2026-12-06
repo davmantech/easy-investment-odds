@@ -41,6 +41,10 @@ function EIOCore(env){
  /* ---------- clocks ---------- */
  function etParts(d){const p={};for(const x of new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',weekday:'short',day:'numeric',hour:'numeric',minute:'numeric',hourCycle:'h23'}).formatToParts(d||new Date(now())))p[x.type]=x.value;return {wd:p.weekday,day:+p.day,h:(+p.hour)%24,m:+p.minute}}
  function marketOpen(d){const e=etParts(d),m=e.h*60+e.m;if(e.wd==='Sat')return false;if(e.wd==='Sun')return m>=1080;if(e.wd==='Fri')return m<1020;return !(m>=1020&&m<1080)}
+ // Next time the market opens (15-minute steps cover half-hour zones like Adelaide)
+ function nextOpen(t){t=t||now();let c=Math.ceil(t/9e5)*9e5;for(let k=0;k<4*24*4&&!marketOpen(new Date(c));k++)c+=9e5;return c}
+ function isWeekendClose(t){const e=etParts(new Date(t||now())),m=e.h*60+e.m;return e.wd==='Sat'||(e.wd==='Sun'&&m<1080)||(e.wd==='Fri'&&m>=1020)}
+ const openLabel=t=>new Date(t).toLocaleString('en-AU',{timeZone:tz(),weekday:'short',hour:'numeric',minute:'2-digit'});
  function calendarRisk(sym){const e=etParts(),m=e.h*60+e.m,near=t=>m>=t-45&&m<=t+30;
   if(meta(sym).oil&&e.wd==='Wed'&&near(630))return 'US crude oil stock report (Wednesdays 10:30 New York time)';
   if(e.wd==='Fri'&&e.day<=7&&near(510))return 'US jobs report (first Friday, 8:30 New York time)';return null}
@@ -119,7 +123,7 @@ function EIOCore(env){
   if(RANK[g]){cr=RANK[g];if(hist&&btU.avgR>=.3)cr++;if(newsC)cr--;if(warn.length>=2)cr--;if(hist&&btU.avgR<0){bench=true;cr=0}}
   cr=Math.max(0,Math.min(3,cr));const conf=['','Low','Medium','High'][cr],nOpen=groups().length,mine=groups().find(x=>x.sym===sym);
   let A;
-  if(st.marketOpenNow===false)A=['Markets closed',"Showing Friday's close. The app starts watching again when markets reopen on Monday morning (Adelaide time).",'mute'];
+  if(st.marketOpenNow===false){const wk=isWeekendClose();A=['Markets closed',`${wk?"Showing Friday's close":'Daily one-hour break'}. Trading reopens ${openLabel(nextOpen())} (your time) and the app starts watching again then.`,'mute']}
   else if(locked())A=['Stop for today','You have reached your daily loss limit. Stopping now protects your account.','mute'];
   else if(mine)A=[`You're in a ${mine.dir>0?'BUY':'SELL'} trade`,'The app is managing it for you. See "Your open trades".','mute'];
   else if(bench)A=['Skip this market for now',`The ${strat==='rebound'?'rebound method':'method'} has been losing money on ${m.name} lately, so the app is leaving it alone until that changes.`,'mute'];
@@ -154,7 +158,7 @@ function EIOCore(env){
   if(p.dir<0)lines.push('<span class="mute">A SELL (also called "short") makes money if the price falls.</span>');
   return lines}
 
- return {KNOWN,DEFAULT_SETTINGS,meta,quoteToUSD,fp,money,tloc,etParts,marketOpen,calendarRisk,sessions,sessionOf,hKey,hLab,WD,etWd,patterns,sigH,activity,hourNow,aiTime,usdStrength,groups,todayPL,locked,decide,tapText,grade,RANK}
+ return {nextOpen,isWeekendClose,openLabel,KNOWN,DEFAULT_SETTINGS,meta,quoteToUSD,fp,money,tloc,etParts,marketOpen,calendarRisk,sessions,sessionOf,hKey,hLab,WD,etWd,patterns,sigH,activity,hourNow,aiTime,usdStrength,groups,todayPL,locked,decide,tapText,grade,RANK}
 }
 EIOCore.KNOWN=KNOWN;EIOCore.DEFAULT_SETTINGS=DEFAULT_SETTINGS;
 if(typeof module!=='undefined')module.exports=EIOCore;else root.EIOCore=EIOCore;

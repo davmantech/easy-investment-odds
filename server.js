@@ -382,7 +382,9 @@ function stateJSON() {
   const wkNow = weekOf(Date.now()), lastWk = weekOf(Date.now() - 7 * 864e5), sw = stats(closedIn('week', wkNow));
   const sweep = { on: settings.sweepOn, pct: settings.sweepPct, last: st.sweep, thisWeekPL: sw.pl, projected: sw.pl > 0 ? Math.floor(sw.pl * settings.sweepPct / 100) : 0,
     withdrawnSince: st.sweep ? st.cash.filter(c => c.amount < 0 && c.t >= st.sweep.at).reduce((a, c) => a - c.amount, 0) : 0, lastWeekKey: lastWk };
-  return { sweep, plan: targetPlan(), perf: performance(), auto, mock: MOCK, live: LIVE, news: !!process.env.ANTHROPIC_API_KEY, push: !!webpush, settings, account: acct, marketOpen: core.marketOpen(), sessions: core.sessions(), lastUpdate: st.lastUpdate,
+  const mOpen = core.marketOpen(), nOpen = mOpen ? null : core.nextOpen();
+  const marketInfo = { open: mOpen, nextOpen: nOpen, nextOpenLabel: nOpen ? core.openLabel(nOpen) : null, weekend: !mOpen && core.isWeekendClose() };
+  return { marketInfo, sweep, plan: targetPlan(), perf: performance(), auto, mock: MOCK, live: LIVE, news: !!process.env.ANTHROPIC_API_KEY, push: !!webpush, settings, account: acct, marketOpen: core.marketOpen(), sessions: core.sessions(), lastUpdate: st.lastUpdate,
     markets, groups: core.groups(), history: st.groups.filter(g => g.closed).slice(-20).reverse(), alerts: st.alerts.slice(0, 50), errors: st.errors.slice(0, 5), known: Object.keys(EIOCore.KNOWN).map(k => ({ sym: k, name: EIOCore.KNOWN[k].name })) };
 }
 
