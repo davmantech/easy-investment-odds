@@ -363,7 +363,8 @@ function chartFor(sym) {
   const pack = (bars, e20, e50, extra) => { const s0 = Math.max(0, bars.length - N); return { b: bars.slice(s0).map(x => [x.t, x.o, x.h, x.l, x.c]), e20: e20.slice(s0), e50: e50.slice(s0), ...(extra ? extra(s0) : {}) }; };
   out['15m'] = pack(a.bars, a.e20, a.e50, s0 => ({ sc: a.scores.slice(s0).map(x => x ? [Math.round(x.score), +x.rsi.toFixed(0), +x.adx.toFixed(0), x.atr] : null) }));
   out['1h'] = pack(a.H1.bars, a.h1e20, a.h1e50); out['4h'] = pack(a.H4.bars, a.h4e20, a.h4e50);
-  const t0 = out['15m'].b[0][0]; out.marks = a.bt.trades.filter(t => t.t >= t0).map(t => [t.t, t.dir, +t.R.toFixed(2)]);
+  const t0 = out['15m'].b[0][0]; out.marks = a.bt.trades.filter(t => t.t >= t0).map(t => [t.t, t.dir, +t.R.toFixed(2), 'trend']);
+  if (settings.rebound && a.reb) out.marks.push(...a.reb.bt.trades.filter(t => t.t >= t0).map(t => [t.t, t.dir, +t.R.toFixed(2), 'rebound']));
   return out;
 }
 function stateJSON() {
@@ -373,6 +374,7 @@ function stateJSON() {
     return { sym, name: m.name, unit: m.unit, fx: m.fx, price, chg, err: d.err || null, ts: d.ts || null, spread: d.spread,
       plan: p || null, tap: p && p.go ? core.tapText(p) : null,
       bt: a ? { n: a.bt.n, winRate: a.bt.winRate, avgR: a.bt.avgR, pf: isFinite(a.bt.pf) ? a.bt.pf : 99, maxDD: a.bt.maxDD, days: a.bt.days } : null,
+      rbt: a && a.reb ? { n: a.reb.bt.n, winRate: a.reb.bt.winRate, avgR: a.reb.bt.avgR, pf: isFinite(a.reb.bt.pf) ? a.reb.bt.pf : 99, maxDD: a.reb.bt.maxDD, days: a.reb.bt.days } : null,
       factors: a && a.last ? a.last.factors : null, pat: d.pat || null, ai: st.ai[sym] || null, chart: chartFor(sym) };
   });
   const acct = st.account ? { ...st.account, dayPL: core.todayPL(), locked: core.locked(), limitLeft: st.account.balance * settings.dayLimit / 100 + core.todayPL() } : null;
@@ -427,6 +429,7 @@ const server = http.createServer(async (req, res) => {
         settings.maxPerDay = Math.round(num(b.maxPerDay, 1, 20, settings.maxPerDay)); settings.lossPause = Math.round(num(b.lossPause, 0, 10, settings.lossPause));
         settings.targetDay = num(b.targetDay, 0, 1e7, settings.targetDay); settings.targetWeek = num(b.targetWeek, 0, 1e7, settings.targetWeek); settings.targetMonth = num(b.targetMonth, 0, 1e7, settings.targetMonth);
         if (b.smartSize !== undefined) settings.smartSize = !!b.smartSize;
+        if (b.rebound !== undefined) settings.rebound = !!b.rebound;
         if (b.sweepOn !== undefined) settings.sweepOn = !!b.sweepOn; settings.sweepPct = Math.round(num(b.sweepPct, 5, 100, settings.sweepPct));
         if (['continue', 'stop', 'halfTP', 'halfBoth'].includes(b.afterTarget)) settings.afterTarget = b.afterTarget; if (b.weeklyReport !== undefined) settings.weeklyReport = !!b.weeklyReport; if (b.monthlyReport !== undefined) settings.monthlyReport = !!b.monthlyReport;
         settings.goodSessions = b.goodSessions !== undefined ? !!b.goodSessions : settings.goodSessions; settings.summaryHour = Math.round(num(b.summaryHour, -1, 23, settings.summaryHour));

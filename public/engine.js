@@ -57,22 +57,44 @@ function analyze(bars,opt){opt=opt||{};
  }
  const scores=new Array(n);for(let i=0;i<n;i++)scores[i]=scoreAt(i);
  const bt=backtest(s,scores,bars,opt);
- return {n,s,bars,e20,e50,H1,H4,h1e20,h1e50,h4e20,h4e50,last:scores[n-1],scores,bt};
+ // ---- Rebound strategy: bounces inside a sideways range (used only when there is no trend signal) ----
+ function rebAt(i){
+  const j=H1.map[i]-1,tr=scores[i];
+  if(!tr||j<0||[m20[i],sd[i],R[i],A[i],D[i]].some(bad))return null;
+  if(RANK[grade(tr.score)]||D[i]>=25)return null;               // a trend signal or a trending market: not a rebound setting
+  const c=s.c[i],o=s.o[i],lo=m20[i]-2*sd[i],up=m20[i]+2*sd[i],r=R[i],why=[],warn=[];
+  let lo3=Infinity,hi3=-Infinity;for(let q=i-2;q<=i;q++){lo3=Math.min(lo3,s.l[q]);hi3=Math.max(hi3,s.h[q])}
+  let dir=0,sc=0;
+  const pc=s.c[i-1];
+  if(lo3<=lo&&r<42&&c>o&&c>pc){dir=1;sc=60;why.push('The price has dropped to the bottom of its recent range','Selling is running out of steam (RSI '+r.toFixed(0)+')','The last candle closed back up: buyers are stepping in')}
+  else if(hi3>=up&&r>58&&c<o&&c<pc){dir=-1;sc=60;why.push('The price has pushed to the top of its recent range','Buying is running out of steam (RSI '+r.toFixed(0)+')','The last candle closed back down: sellers are stepping in')}
+  if(!dir)return null;
+  if(dir>0&&tr.sup<c&&c-tr.sup<.6*A[i]){sc+=15;why.push('It is sitting on a recent low that has held before')}
+  if(dir<0&&tr.res>c&&tr.res-c<.6*A[i]){sc+=15;why.push('It is pressing on a recent high that has held before')}
+  if(D[i]<15)sc+=10;else warn.push('The range is loosening; a breakout could follow');
+  if(dir>0&&r<20||dir<0&&r>80)warn.push('The move was very sharp; it may keep going before it turns');
+  return {score:dir*Math.min(100,sc),atr:A[i],why,warn,mid:m20[i]};
+ }
+ const rscores=new Array(n);for(let i=0;i<n;i++)rscores[i]=rebAt(i);
+ const rbt=backtest(s,rscores,bars,{...opt,stopATR:1.2,tp1R:1,tp2R:2,maxBars:48});
+ const reb={last:rscores[n-1],scores:rscores,bt:rbt};
+ return {n,s,bars,e20,e50,H1,H4,h1e20,h1e50,h4e20,h4e50,last:scores[n-1],scores,bt,reb};
 }
 
 function backtest(s,scores,bars,opt){
- const minR=opt.minRank||2,spread=opt.spread||0,maxBars=96,trades=[],n=s.c.length;let prev=null,first=-1;
+ const minR=opt.minRank||2,spread=opt.spread||0,maxBars=opt.maxBars||96,stopATR=opt.stopATR||1.5,t1=opt.tp1R||1.5,t2=opt.tp2R||3,trades=[],n=s.c.length;let prev=null,first=-1;
+ const half1=t1/2,full=t1/2+t2/2;
  for(let i=1;i<n-1;i++){
   const sc=scores[i];if(!sc){prev=null;continue}if(first<0)first=i;
   const rk=RANK[grade(sc.score)],dir=Math.sign(sc.score);
   const fresh=rk>=minR&&dir!==0&&(!prev||RANK[grade(prev.score)]<minR||Math.sign(prev.score)!==dir);
   prev=sc;if(!fresh)continue;
-  const entry=s.o[i+1]+dir*spread/2,risk=1.5*sc.atr;if(!(risk>0))continue;
-  let sl=entry-dir*risk,half=false,R=null,b;const tp1=entry+dir*1.5*risk,tp2=entry+dir*3*risk;
+  const entry=s.o[i+1]+dir*spread/2,risk=stopATR*sc.atr;if(!(risk>0))continue;
+  let sl=entry-dir*risk,half=false,R=null,b;const tp1=entry+dir*t1*risk,tp2=entry+dir*t2*risk;
   const hit=(lvl,b)=>dir>0?s.h[b]>=lvl:s.l[b]<=lvl,stop=(lvl,b)=>dir>0?s.l[b]<=lvl:s.h[b]>=lvl;
   for(b=i+1;b<n&&b<=i+maxBars;b++){
-   if(!half){if(stop(sl,b)){R=-1;break}if(hit(tp1,b)){half=true;sl=entry;if(hit(tp2,b)){R=2.25;break}}}
-   else{if(stop(sl,b)){R=.75;break}if(hit(tp2,b)){R=2.25;break}}
+   if(!half){if(stop(sl,b)){R=-1;break}if(hit(tp1,b)){half=true;sl=entry;if(hit(tp2,b)){R=full;break}}}
+   else{if(stop(sl,b)){R=half1;break}if(hit(tp2,b)){R=full;break}}
   }
   if(R===null){if(b>=n)break;const rem=dir*(s.c[b-1]-entry)/risk;R=half?.75+.5*rem:rem;b=b-1}
   trades.push({t:bars[i].t,dir,R});

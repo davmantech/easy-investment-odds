@@ -23,7 +23,7 @@ const KNOWN={
  'NZD_USD':{name:'Kiwi dollar / US dollar',unit:'Kiwi dollars',base:.59,vol:.0005,fx:1,spread:.0002}};
 const DEFAULT_SETTINGS={tz:'Australia/Adelaide',risk:1,dayLimit:3,maxOpen:2,alertRank:2,autoTrade:false,confirm:true,
  maxPerDay:4,lossPause:2,goodSessions:true,summaryHour:7,
- targetDay:0,targetWeek:0,targetMonth:0,afterTarget:'stop',smartSize:true,sweepOn:true,sweepPct:50,weeklyReport:true,monthlyReport:true,
+ targetDay:0,targetWeek:0,targetMonth:0,afterTarget:'stop',smartSize:true,rebound:false,sweepOn:true,sweepPct:50,weeklyReport:true,monthlyReport:true,
  watch:['XAU_USD','WTICO_USD','EUR_USD','GBP_USD','USD_JPY','AUD_USD']};
 
 function EIOCore(env){
@@ -109,27 +109,32 @@ function EIOCore(env){
    if(activity(hn,P.med)==='Quiet')warn.push('This is usually a quiet hour, so targets may take longer')}
   const cal=calendarRisk(sym);if(cal)flags.push(cal);
   if(st.marketOpenNow!==false&&d.liveSpread&&L.atr&&d.liveSpread>.35*L.atr)warn.push('The broker\'s buy/sell gap is wide right now, which eats into profit');
-  sc=Math.max(-100,Math.min(100,sc));const g=grade(sc),dir=Math.sign(sc);
-  const hist=bt.n>=15;let cr=0,bench=false;
-  if(RANK[g]){cr=RANK[g];if(hist&&bt.avgR>=.3)cr++;if(newsC)cr--;if(warn.length>=2)cr--;if(hist&&bt.avgR<0){bench=true;cr=0}}
+  sc=Math.max(-100,Math.min(100,sc));
+  // Rebound strategy: only when switched on and the trend strategy has nothing to trade
+  let strat='trend',btU=bt,stopATR=1.5,t1=1.5,t2=3;const RB=d.a.reb&&d.a.reb.last;
+  if(S().rebound&&RB&&!RANK[grade(sc)]){strat='rebound';sc=RB.score;why.length=0;warn.length=0;why.push(...RB.why);warn.push(...RB.warn);btU=d.a.reb.bt;stopATR=1.2;t1=1;t2=2;
+   const aiR=st.ai&&st.ai[sym];if(aiR&&now()-aiR.ts<6*36e5){const ab=aiR.bias==='bullish'?1:aiR.bias==='bearish'?-1:0;if(ab&&ab!==Math.sign(sc)&&(+aiR.confidence||0)>=60){newsC=1;warn.push(`The latest news points the other way (${aiR.bias})`)}}}
+  const g=grade(sc),dir=Math.sign(sc);
+  const hist=btU.n>=15;let cr=0,bench=false;
+  if(RANK[g]){cr=RANK[g];if(hist&&btU.avgR>=.3)cr++;if(newsC)cr--;if(warn.length>=2)cr--;if(hist&&btU.avgR<0){bench=true;cr=0}}
   cr=Math.max(0,Math.min(3,cr));const conf=['','Low','Medium','High'][cr],nOpen=groups().length,mine=groups().find(x=>x.sym===sym);
   let A;
   if(st.marketOpenNow===false)A=['Markets closed',"Showing Friday's close. The app starts watching again when markets reopen on Monday morning (Adelaide time).",'mute'];
   else if(locked())A=['Stop for today','You have reached your daily loss limit. Stopping now protects your account.','mute'];
   else if(mine)A=[`You're in a ${mine.dir>0?'BUY':'SELL'} trade`,'The app is managing it for you. See "Your open trades".','mute'];
-  else if(bench)A=['Skip this market for now',`The method has been losing money on ${m.name} lately, so the app is leaving it alone until that changes.`,'mute'];
+  else if(bench)A=['Skip this market for now',`The ${strat==='rebound'?'rebound method':'method'} has been losing money on ${m.name} lately, so the app is leaving it alone until that changes.`,'mute'];
   else if(!RANK[g])A=['Wait','Nothing worth trading here right now. Most hours have no good trade, and waiting is part of the plan.','mute'];
   else if(flags.length)A=['Wait: big news coming','Prices can jump wildly around major news. The app will look again afterwards.','warn'];
   else if(cr<2)A=['Weak signal: better to skip','The signals only partly agree. Not worth the risk.','mute'];
   else if(nOpen>=S().maxOpen)A=[`Good ${dir>0?'buy':'sell'}, but you already have ${nOpen} trades open`,'The app keeps your total risk small by limiting open trades.','warn'];
-  else A=[`${dir>0?'BUY':'SELL'} now`,`${conf} confidence`,dir>0?'up':'down'];
-  const p={sym,score:sc,grade:g,dir:RANK[g]?dir:0,action:A[0],sub:A[1],cls:A[2],conf,cr,bench,why,warn,flags,price,go:A[2]==='up'||A[2]==='down',ts:now()};
-  if(hist)p.track=`When the app gave signals on ${m.name} over the last ${Math.round(bt.days)} days, about ${Math.round(bt.winRate*10)} in 10 made money, and overall they ${bt.avgR>=0?'made':'lost'} money (${bt.avgR>=0?'+':''}${bt.avgR.toFixed(2)}R per trade).`;
+  else A=[`${dir>0?'BUY':'SELL'} now${strat==='rebound'?' (rebound)':''}`,`${conf} confidence${strat==='rebound'?' · a bounce inside a sideways range':''}`,dir>0?'up':'down'];
+  const p={sym,score:sc,grade:g,dir:RANK[g]?dir:0,action:A[0],sub:A[1],cls:A[2],conf,cr,bench,why,warn,flags,price,go:A[2]==='up'||A[2]==='down',ts:now(),strategy:strat};
+  if(hist)p.track=`When the app gave ${strat==='rebound'?'rebound ':''}signals on ${m.name} over the last ${Math.round(btU.days)} days, about ${Math.round(btU.winRate*10)} in 10 made money, and overall they ${btU.avgR>=0?'made':'lost'} money (${btU.avgR>=0?'+':''}${btU.avgR.toFixed(2)}R per trade).`;
   const R=st.reduce;if(p.dir&&R)warn.push(R.size<1?'Profit target reached: aiming for smaller profits with half-size trades':'Profit target reached: aiming for smaller, quicker profits');
-  if(p.dir){const risk=1.5*L.atr,tf=R?R.tp:1;Object.assign(p,{entry:price,risk,sl:price-dir*risk,tp1:price+dir*1.5*risk*tf,tp2:price+dir*3*risk*tf,reduced:R||null});
+  if(p.dir){const risk=stopATR*L.atr,tf=R?R.tp:1;Object.assign(p,{entry:price,risk,sl:price-dir*risk,tp1:price+dir*t1*risk*tf,tp2:price+dir*t2*risk*tf,reduced:R||null});
    const acct=st.account;p.riskAmt=acct?acct.balance*S().risk/100:null;const usdPer=st.fxUSD;const q=quoteToUSD(sym,price);
    if(p.riskAmt&&S().smartSize&&p.go){ // size by setup quality only, never by distance from a target
-    const good=hist&&bt.avgR>=.3,m=cr>=3&&good?1.25:cr>=3?1:.75;p.sizeMult=m;p.riskAmt=Math.min(p.riskAmt*m,acct.balance*.05)}
+    const good=hist&&btU.avgR>=.3,m=cr>=3&&good?1.25:cr>=3?1:.75;p.sizeMult=m;p.riskAmt=Math.min(p.riskAmt*m,acct.balance*.05)}
    if(p.riskAmt&&usdPer&&q){if(R&&R.size<1)p.riskAmt*=R.size;const u=Math.floor(p.riskAmt*usdPer/(risk*q));p.half=Math.floor(u/2);p.units=p.half>=1?p.half*2:u}
    if(p.go&&!(p.units>=1)){p.go=false;p.action='Too small to trade';p.sub=`Your risk per trade is too small for even 1 unit of ${m.name}.`;p.cls='mute'}}
   d.plan=p;return p}
@@ -145,6 +150,7 @@ function EIOCore(env){
   if(p.sizeMult&&p.sizeMult!==1)lines.push(`<span class="mute">Trade size: ${Math.round(p.sizeMult*100)}% of your normal, because this is a ${p.conf.toLowerCase()}-confidence setup${p.sizeMult>1?' on a market where the method has been working':''}.</span>`);
   if(p.reduced)lines.push(p.reduced.size<1?'<span class="warn">Profit target reached, so this trade is half size with take-profits 50% closer.</span>':'<span class="warn">Profit target reached, so the take-profits are 50% closer (same size).</span>');
   lines.push('Close anything still open after 24 hours, and warn you if the market turns against you.');
+  if(p.strategy==='rebound')lines.push('<span class="mute">This is a rebound trade: the price is expected to bounce back inside its range, so the targets are smaller and quicker than a trend trade.</span>');
   if(p.dir<0)lines.push('<span class="mute">A SELL (also called "short") makes money if the price falls.</span>');
   return lines}
 
