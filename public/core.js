@@ -40,9 +40,18 @@ function EIOCore(env){
 
  /* ---------- clocks ---------- */
  function etParts(d){const p={};for(const x of new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',weekday:'short',day:'numeric',hour:'numeric',minute:'numeric',hourCycle:'h23'}).formatToParts(d||new Date(now())))p[x.type]=x.value;return {wd:p.weekday,day:+p.day,h:(+p.hour)%24,m:+p.minute}}
- function marketOpen(d){const e=etParts(d),m=e.h*60+e.m;if(e.wd==='Sat')return false;if(e.wd==='Sun')return m>=1080;if(e.wd==='Fri')return m<1020;return !(m>=1020&&m<1080)}
+ function zParts(z,d){const p={};for(const x of new Intl.DateTimeFormat('en-US',{timeZone:z,weekday:'short',hour:'numeric',minute:'numeric',hourCycle:'h23'}).formatToParts(d||new Date(now())))p[x.type]=x.value;return {wd:p.weekday,m:((+p.hour)%24)*60+(+p.minute)}}
+ // OANDA trading hours per kind of market (New York time unless noted); holidays not included
+ function kindOf(sym){return sym==='BCO_USD'?'brent':(KNOWN[sym]&&KNOWN[sym].fx)||/^[A-Z]{3}_[A-Z]{3}$/.test(sym)&&!/^X|CO_/.test(sym)?'fx':'cme'}
+ function symOpen(sym,d){const k=kindOf(sym);
+  if(k==='fx'){const {wd,m}=zParts('America/New_York',d);if(wd==='Sat')return false;if(wd==='Sun')return m>=1025;if(wd==='Fri')return m<1019;return !(m>=1019&&m<1025)}
+  if(k==='brent'){const {wd,m}=zParts('Europe/London',d);if(wd==='Sat')return false;if(wd==='Sun')return m>=1381;if(wd==='Fri')return m<1319&&!(m<61);
+   if(m>=1319&&m<1325)return false;if(wd!=='Mon'&&m<61)return false;if(m>=1379)return false;return true}
+  const {wd,m}=zParts('America/New_York',d);if(wd==='Sat')return false;if(wd==='Sun')return m>=1080;if(wd==='Fri')return m<1020;return !(m>=1020&&m<1080)}
+ function marketOpen(d,sym){if(sym)return symOpen(sym,d);return (S().watch||['XAU_USD']).some(x=>symOpen(x,d))}
  // Next time the market opens (15-minute steps cover half-hour zones like Adelaide)
- function nextOpen(t){t=t||now();let c=Math.ceil(t/9e5)*9e5;for(let k=0;k<4*24*4&&!marketOpen(new Date(c));k++)c+=9e5;return c}
+ function nextOpen(t,sym){t=t||now();let c=Math.ceil(t/3e5)*3e5;for(let k=0;k<4*24*12&&!marketOpen(new Date(c),sym);k++)c+=3e5;
+  for(let b=c-6e4;b>t&&marketOpen(new Date(b),sym);b-=6e4)c=b;return c} // 5-minute steps, then back to the exact minute
  function isWeekendClose(t){const e=etParts(new Date(t||now())),m=e.h*60+e.m;return e.wd==='Sat'||(e.wd==='Sun'&&m<1080)||(e.wd==='Fri'&&m>=1020)}
  const openLabel=t=>new Date(t).toLocaleString('en-AU',{timeZone:tz(),weekday:'short',hour:'numeric',minute:'2-digit'});
  function calendarRisk(sym){const e=etParts(),m=e.h*60+e.m,near=t=>m>=t-45&&m<=t+30;
@@ -112,7 +121,8 @@ function EIOCore(env){
   if(hn&&dir0){if(sigH(hn)){const hb=Math.sign(hn.mean);if(hb===dir0){sc+=dir0*5;why.push(`This time of day has usually favoured a ${up?'rise':'fall'}`)}else{sc-=dir0*5;warn.push('This time of day has usually moved the other way')}}
    if(activity(hn,P.med)==='Quiet')warn.push('This is usually a quiet hour, so targets may take longer')}
   const cal=calendarRisk(sym);if(cal)flags.push(cal);
-  if(st.marketOpenNow!==false&&d.liveSpread&&L.atr&&d.liveSpread>.35*L.atr)warn.push('The broker\'s buy/sell gap is wide right now, which eats into profit');
+  const symClosed=st.openBySym?st.openBySym[sym]===false:st.marketOpenNow===false;
+  if(!symClosed&&d.liveSpread&&L.atr&&d.liveSpread>.35*L.atr)warn.push('The broker\'s buy/sell gap is wide right now, which eats into profit');
   sc=Math.max(-100,Math.min(100,sc));
   // Rebound strategy: only when switched on and the trend strategy has nothing to trade
   let strat='trend',btU=bt,stopATR=1.5,t1=1.5,t2=3;const RB=d.a.reb&&d.a.reb.last;
@@ -123,7 +133,7 @@ function EIOCore(env){
   if(RANK[g]){cr=RANK[g];if(hist&&btU.avgR>=.3)cr++;if(newsC)cr--;if(warn.length>=2)cr--;if(hist&&btU.avgR<0){bench=true;cr=0}}
   cr=Math.max(0,Math.min(3,cr));const conf=['','Low','Medium','High'][cr],nOpen=groups().length,mine=groups().find(x=>x.sym===sym);
   let A;
-  if(st.marketOpenNow===false){const wk=isWeekendClose();A=['Markets closed',`${wk?"Showing Friday's close":'Daily one-hour break'}. Trading reopens ${openLabel(nextOpen())} (your time) and the app starts watching again then.`,'mute']}
+  if(symClosed){const wk=isWeekendClose();A=['Market closed',`${wk?"Showing Friday's close":'Daily break'}. ${m.name} reopens ${openLabel(nextOpen(null,sym))} (your time) and the app starts watching it again then.`,'mute']}
   else if(locked())A=['Stop for today','You have reached your daily loss limit. Stopping now protects your account.','mute'];
   else if(mine)A=[`You're in a ${mine.dir>0?'BUY':'SELL'} trade`,'The app is managing it for you. See "Your open trades".','mute'];
   else if(bench)A=['Skip this market for now',`The ${strat==='rebound'?'rebound method':'method'} has been losing money on ${m.name} lately, so the app is leaving it alone until that changes.`,'mute'];
@@ -158,7 +168,7 @@ function EIOCore(env){
   if(p.dir<0)lines.push('<span class="mute">A SELL (also called "short") makes money if the price falls.</span>');
   return lines}
 
- return {nextOpen,isWeekendClose,openLabel,KNOWN,DEFAULT_SETTINGS,meta,quoteToUSD,fp,money,tloc,etParts,marketOpen,calendarRisk,sessions,sessionOf,hKey,hLab,WD,etWd,patterns,sigH,activity,hourNow,aiTime,usdStrength,groups,todayPL,locked,decide,tapText,grade,RANK}
+ return {symOpen,kindOf,nextOpen,isWeekendClose,openLabel,KNOWN,DEFAULT_SETTINGS,meta,quoteToUSD,fp,money,tloc,etParts,marketOpen,calendarRisk,sessions,sessionOf,hKey,hLab,WD,etWd,patterns,sigH,activity,hourNow,aiTime,usdStrength,groups,todayPL,locked,decide,tapText,grade,RANK}
 }
 EIOCore.KNOWN=KNOWN;EIOCore.DEFAULT_SETTINGS=DEFAULT_SETTINGS;
 if(typeof module!=='undefined')module.exports=EIOCore;else root.EIOCore=EIOCore;

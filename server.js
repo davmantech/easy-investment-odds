@@ -104,7 +104,7 @@ async function refreshMarkets() {
       const bars = await broker.candles(sym, 5000);
       if (bars.length < 900) throw new Error('Not enough price history from the broker');
       // Use the real gap only while the market is open (weekend quotes are very wide); otherwise the usual gap seen when open.
-      const pr = prices[sym], openNow = st.marketOpenNow !== false; st.spreadSeen = st.spreadSeen || {};
+      const pr = prices[sym], openNow = st.openBySym ? st.openBySym[sym] !== false : st.marketOpenNow !== false; st.spreadSeen = st.spreadSeen || {};
       if (openNow && pr && pr.spread > 0) st.spreadSeen[sym] = st.spreadSeen[sym] ? st.spreadSeen[sym] * .9 + pr.spread * .1 : pr.spread;
       d.liveSpread = openNow && pr ? pr.spread : null;
       d.spread = st.spreadSeen[sym] || (EIOCore.KNOWN[sym] && EIOCore.KNOWN[sym].spread) || (pr ? pr.spread : 0);
@@ -326,7 +326,9 @@ let busy = false;
 async function tick(force) {
   if (busy) return; busy = true;
   try {
-    const open = (MOCK && !process.env.MOCK_CLOSED) || core.marketOpen(); st.marketOpenNow = open;
+    const forceOpen = MOCK && !process.env.MOCK_CLOSED;
+    st.openBySym = Object.fromEntries(settings.watch.map(s => [s, forceOpen || core.marketOpen(null, s)]));
+    const open = forceOpen || Object.values(st.openBySym).some(Boolean); st.marketOpenNow = open;
     if (MOCK) broker.advance && broker.advance();
     await refreshAccount();
     const due = force || MOCK || Date.now() - st.lastBars >= REFRESH_MIN * 6e4;
@@ -371,7 +373,8 @@ function stateJSON() {
   const markets = settings.watch.map(sym => {
     const d = st.data[sym] || {}, m = core.meta(sym), a = d.a, p = d.plan;
     let price = null, chg = null; if (a) { const c = a.s.c, n = a.n; price = c[n - 1]; chg = (c[n - 1] / c[Math.max(0, n - 97)] - 1) * 100; }
-    return { sym, name: m.name, unit: m.unit, fx: m.fx, price, chg, err: d.err || null, ts: d.ts || null, spread: d.spread,
+    const sOpen = core.marketOpen(null, sym);
+    return { open: sOpen, opensLabel: sOpen ? null : core.openLabel(core.nextOpen(null, sym)), sym, name: m.name, unit: m.unit, fx: m.fx, price, chg, err: d.err || null, ts: d.ts || null, spread: d.spread,
       plan: p || null, tap: p && p.go ? core.tapText(p) : null,
       bt: a ? { n: a.bt.n, winRate: a.bt.winRate, avgR: a.bt.avgR, pf: isFinite(a.bt.pf) ? a.bt.pf : 99, maxDD: a.bt.maxDD, days: a.bt.days } : null,
       rbt: a && a.reb ? { n: a.reb.bt.n, winRate: a.reb.bt.winRate, avgR: a.reb.bt.avgR, pf: isFinite(a.reb.bt.pf) ? a.reb.bt.pf : 99, maxDD: a.reb.bt.maxDD, days: a.reb.bt.days } : null,
@@ -382,7 +385,7 @@ function stateJSON() {
   const wkNow = weekOf(Date.now()), lastWk = weekOf(Date.now() - 7 * 864e5), sw = stats(closedIn('week', wkNow));
   const sweep = { on: settings.sweepOn, pct: settings.sweepPct, last: st.sweep, thisWeekPL: sw.pl, projected: sw.pl > 0 ? Math.floor(sw.pl * settings.sweepPct / 100) : 0,
     withdrawnSince: st.sweep ? st.cash.filter(c => c.amount < 0 && c.t >= st.sweep.at).reduce((a, c) => a - c.amount, 0) : 0, lastWeekKey: lastWk };
-  const mOpen = core.marketOpen(), nOpen = mOpen ? null : core.nextOpen();
+  const mOpen = core.marketOpen(), nOpen = mOpen ? null : Math.min(...settings.watch.map(s => core.nextOpen(null, s)));
   const marketInfo = { open: mOpen, nextOpen: nOpen, nextOpenLabel: nOpen ? core.openLabel(nOpen) : null, weekend: !mOpen && core.isWeekendClose() };
   return { marketInfo, sweep, plan: targetPlan(), perf: performance(), auto, mock: MOCK, live: LIVE, news: !!process.env.ANTHROPIC_API_KEY, push: !!webpush, settings, account: acct, marketOpen: core.marketOpen(), sessions: core.sessions(), lastUpdate: st.lastUpdate,
     markets, groups: core.groups(), history: st.groups.filter(g => g.closed).slice(-20).reverse(), alerts: st.alerts.slice(0, 50), errors: st.errors.slice(0, 5), known: Object.keys(EIOCore.KNOWN).map(k => ({ sym: k, name: EIOCore.KNOWN[k].name })) };
