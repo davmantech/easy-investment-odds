@@ -14,7 +14,7 @@ A private web app (installable on your phone) that watches gold, oil and the maj
   - it warns you if the market turns against you
 - **Phone notifications** for new setups and for anything that happens to your trades.
 - **Safety rules the app enforces:**
-  - risk per trade (capped at 2%)
+  - risk per trade (capped at 5%; a warning shows above 2%)
   - a daily loss limit
   - a maximum number of open trades
   - an emergency "close everything" button
@@ -27,7 +27,7 @@ A private web app (installable on your phone) that watches gold, oil and the maj
   - Skipped trades are listed quietly in the app's Alerts, without buzzing your phone.
 - **Profit & loss statements:** Today, This week, This month and All time in the app, each downloadable as a spreadsheet (CSV). A daily statement arrives at your summary time, a weekly one on Mondays and a monthly one on the 1st.
 - **Profit targets** (daily, weekly, monthly). When one is reached you choose what happens: stop auto-trading for the rest of the period (lock in profits), keep trading with take-profits 50% closer (same size, or half size), or keep trading normally. Targets never make the app take bigger risks.
-- **Goal-driven choices, safely:** when several setups appear, the app trades the ones with the best expected payoff first. With **Smart trade size** on, it sizes each trade by setup quality (125% of normal for high confidence on a market that has been working, 75% for medium; never above 2% of the balance). It never sizes up to catch up to a target. A **Target check** shows what is realistic from the app's own recent results.
+- **Goal-driven choices, safely:** when several setups appear, the app trades the ones with the best expected payoff first. With **Smart trade size** on, it sizes each trade by setup quality (125% of normal for high confidence on a market that has been working, 75% for medium; never above 5% of the balance). It never sizes up to catch up to a target. A **Target check** shows what is realistic from the app's own recent results.
 - **Pay yourself (weekly):** every Monday morning the app works out a set share of last week's trading profit (default 50%), notifies you with the amount, and opens OANDA so you can request the withdrawal. Switch it on or off in the Profit & loss panel; change the % in Settings. The app never withdraws money itself.
 - **Compact view:** the app shows at 80% size by default; switch to normal size under Settings → Display size.
 - **Deposits and withdrawals** made in your OANDA account are detected, listed on the statements and never counted as profit or loss, so they can't trip the daily loss limit. The app cannot move money; use the OANDA app or Hub for that.

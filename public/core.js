@@ -129,7 +129,7 @@ function EIOCore(env){
   if(p.dir){const risk=1.5*L.atr,tf=R?R.tp:1;Object.assign(p,{entry:price,risk,sl:price-dir*risk,tp1:price+dir*1.5*risk*tf,tp2:price+dir*3*risk*tf,reduced:R||null});
    const acct=st.account;p.riskAmt=acct?acct.balance*S().risk/100:null;const usdPer=st.fxUSD;const q=quoteToUSD(sym,price);
    if(p.riskAmt&&S().smartSize&&p.go){ // size by setup quality only, never by distance from a target
-    const good=hist&&bt.avgR>=.3,m=cr>=3&&good?1.25:cr>=3?1:.75;p.sizeMult=m;p.riskAmt=Math.min(p.riskAmt*m,acct.balance*.02)}
+    const good=hist&&bt.avgR>=.3,m=cr>=3&&good?1.25:cr>=3?1:.75;p.sizeMult=m;p.riskAmt=Math.min(p.riskAmt*m,acct.balance*.05)}
    if(p.riskAmt&&usdPer&&q){if(R&&R.size<1)p.riskAmt*=R.size;const u=Math.floor(p.riskAmt*usdPer/(risk*q));p.half=Math.floor(u/2);p.units=p.half>=1?p.half*2:u}
    if(p.go&&!(p.units>=1)){p.go=false;p.action='Too small to trade';p.sub=`Your risk per trade is too small for even 1 unit of ${m.name}.`;p.cls='mute'}}
   d.plan=p;return p}
