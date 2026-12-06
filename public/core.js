@@ -6,20 +6,21 @@ const E=(typeof module!=='undefined')?require('./engine.js'):root.EIO;
 const {grade,RANK,bucketStats}=E;
 
 // OANDA instrument names. unit = what 1 unit means at OANDA.
+// spread = rough typical OANDA buy/sell gap in price units (an estimate, used only until the app has seen real open-market spreads)
 const KNOWN={
- 'XAU_USD':{name:'Gold',unit:'oz',base:2650,vol:.0012},
- 'XAG_USD':{name:'Silver',unit:'oz',base:31,vol:.002},
- 'WTICO_USD':{name:'WTI crude oil',unit:'barrels',base:70,vol:.0018,oil:true},
- 'BCO_USD':{name:'Brent crude oil',unit:'barrels',base:74,vol:.0018,oil:true},
- 'XCU_USD':{name:'Copper',unit:'lb',base:4.2,vol:.0015},
- 'XPT_USD':{name:'Platinum',unit:'oz',base:950,vol:.0016},
- 'EUR_USD':{name:'Euro / US dollar',unit:'euros',base:1.08,vol:.0004,fx:1},
- 'GBP_USD':{name:'Pound / US dollar',unit:'pounds',base:1.27,vol:.00045,fx:1},
- 'USD_JPY':{name:'US dollar / Yen',unit:'US dollars',base:150,vol:.00045,fx:1},
- 'AUD_USD':{name:'Aussie dollar / US dollar',unit:'Aussie dollars',base:.65,vol:.0005,fx:1},
- 'USD_CHF':{name:'US dollar / Swiss franc',unit:'US dollars',base:.88,vol:.0004,fx:1},
- 'USD_CAD':{name:'US dollar / Canadian dollar',unit:'US dollars',base:1.37,vol:.00035,fx:1},
- 'NZD_USD':{name:'Kiwi dollar / US dollar',unit:'Kiwi dollars',base:.59,vol:.0005,fx:1}};
+ 'XAU_USD':{name:'Gold',unit:'oz',base:2650,vol:.0012,spread:.4},
+ 'XAG_USD':{name:'Silver',unit:'oz',base:31,vol:.002,spread:.03},
+ 'WTICO_USD':{name:'WTI crude oil',unit:'barrels',base:70,vol:.0018,oil:true,spread:.03},
+ 'BCO_USD':{name:'Brent crude oil',unit:'barrels',base:74,vol:.0018,oil:true,spread:.03},
+ 'XCU_USD':{name:'Copper',unit:'lb',base:4.2,vol:.0015,spread:.003},
+ 'XPT_USD':{name:'Platinum',unit:'oz',base:950,vol:.0016,spread:2},
+ 'EUR_USD':{name:'Euro / US dollar',unit:'euros',base:1.08,vol:.0004,fx:1,spread:.00014},
+ 'GBP_USD':{name:'Pound / US dollar',unit:'pounds',base:1.27,vol:.00045,fx:1,spread:.0002},
+ 'USD_JPY':{name:'US dollar / Yen',unit:'US dollars',base:150,vol:.00045,fx:1,spread:.016},
+ 'AUD_USD':{name:'Aussie dollar / US dollar',unit:'Aussie dollars',base:.65,vol:.0005,fx:1,spread:.00016},
+ 'USD_CHF':{name:'US dollar / Swiss franc',unit:'US dollars',base:.88,vol:.0004,fx:1,spread:.0002},
+ 'USD_CAD':{name:'US dollar / Canadian dollar',unit:'US dollars',base:1.37,vol:.00035,fx:1,spread:.0002},
+ 'NZD_USD':{name:'Kiwi dollar / US dollar',unit:'Kiwi dollars',base:.59,vol:.0005,fx:1,spread:.0002}};
 const DEFAULT_SETTINGS={tz:'Australia/Adelaide',risk:1,dayLimit:3,maxOpen:2,alertRank:2,autoTrade:false,confirm:true,
  maxPerDay:4,lossPause:2,goodSessions:true,summaryHour:7,
  targetDay:0,targetWeek:0,targetMonth:0,afterTarget:'stop',smartSize:true,sweepOn:true,sweepPct:50,weeklyReport:true,monthlyReport:true,
@@ -107,7 +108,7 @@ function EIOCore(env){
   if(hn&&dir0){if(sigH(hn)){const hb=Math.sign(hn.mean);if(hb===dir0){sc+=dir0*5;why.push(`This time of day has usually favoured a ${up?'rise':'fall'}`)}else{sc-=dir0*5;warn.push('This time of day has usually moved the other way')}}
    if(activity(hn,P.med)==='Quiet')warn.push('This is usually a quiet hour, so targets may take longer')}
   const cal=calendarRisk(sym);if(cal)flags.push(cal);
-  if(d.spread&&L.atr&&d.spread>.35*L.atr)warn.push('The broker\'s buy/sell gap is wide right now, which eats into profit');
+  if(st.marketOpenNow!==false&&d.liveSpread&&L.atr&&d.liveSpread>.35*L.atr)warn.push('The broker\'s buy/sell gap is wide right now, which eats into profit');
   sc=Math.max(-100,Math.min(100,sc));const g=grade(sc),dir=Math.sign(sc);
   const hist=bt.n>=15;let cr=0,bench=false;
   if(RANK[g]){cr=RANK[g];if(hist&&bt.avgR>=.3)cr++;if(newsC)cr--;if(warn.length>=2)cr--;if(hist&&bt.avgR<0){bench=true;cr=0}}

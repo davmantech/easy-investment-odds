@@ -70,6 +70,7 @@ header{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;justify-cont
 @keyframes pulse{50%{opacity:.35}}
 .riskbar{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:1px;background:var(--line);border-bottom:1px solid var(--line)}
 .riskbar>div{background:var(--panel);padding:10px max(1.5vw,14px)}.riskbar b{display:block;font-family:"Inter Tight",Inter,sans-serif;font-size:20px}.riskbar>div>span{font-size:12px;color:var(--mute)}
+@media(max-width:600px){.riskbar{grid-template-columns:1fr 1fr}.riskbar>div:last-child:nth-child(odd){grid-column:1/-1}}
 .banner{padding:10px max(3vw,14px);font-weight:600;background:var(--down);color:#fff}
 </style>
 <header>
@@ -387,7 +388,7 @@ function drawChart(){const cv=$('#chart');if(!cv)return;const box=cv.parentEleme
  const Rm=W<520?84:104,T=14,B=26,Lm=8,pw=W-Lm-Rm,ph=H-T-B,x=i=>Lm+(i+.5)*pw/N,y=v=>T+(hi-v)/(hi-lo)*ph;
  g.font='12px Inter,sans-serif';g.textBaseline='middle';
  for(let k=0;k<=4;k++){const v=lo+(hi-lo)*k/4,yy=y(v);g.strokeStyle=C.line;g.lineWidth=1;g.beginPath();g.moveTo(Lm,yy);g.lineTo(Lm+pw,yy);g.stroke();g.fillStyle=C.mute;g.fillText(fp(v,hi),Lm+pw+6,yy)}
- g.textBaseline='top';const step=Math.ceil(N/(W<520?3:5));for(let i=0;i<N;i+=step){g.fillStyle=C.mute;g.fillText(new Date(vis[i].t).toLocaleString('en-AU',st.tf==='15m'?{timeZone:D.settings.tz,hour:'2-digit',minute:'2-digit'}:{timeZone:D.settings.tz,day:'numeric',month:'short'}),x(i)-14,H-B+8)}
+ g.textBaseline='top';const step=Math.ceil(N/(W<520?3:5));for(let i=0;i<N;i+=step){g.fillStyle=C.mute;{const lab=new Date(vis[i].t).toLocaleString('en-AU',st.tf==='15m'?{timeZone:D.settings.tz,hour:'2-digit',minute:'2-digit'}:{timeZone:D.settings.tz,day:'numeric',month:'short'}),lw=g.measureText(lab).width;g.fillText(lab,Math.max(Lm,Math.min(x(i)-lw/2,Lm+pw-lw)),H-B+8)}}
  const cw=Math.max(1,pw/N*.62);
  vis.forEach((b,i)=>{const col=b.c>=b.o?C.up:C.dn;g.strokeStyle=col;g.fillStyle=col;g.beginPath();g.moveTo(x(i),y(b.h));g.lineTo(x(i),y(b.l));g.stroke();const y1=y(Math.max(b.o,b.c)),y2=y(Math.min(b.o,b.c));g.fillRect(x(i)-cw/2,y1,cw,Math.max(1,y2-y1))});
  [[E1,C.acc],[E2,C.warn]].forEach(([E,col])=>{g.strokeStyle=col;g.lineWidth=1.6;g.beginPath();let on=false;for(let i=0;i<N;i++){const v=E[i];if(v==null||isNaN(v)){on=false;continue}on?g.lineTo(x(i),y(v)):g.moveTo(x(i),y(v));on=true}g.stroke()});

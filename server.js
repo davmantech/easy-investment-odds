@@ -28,13 +28,14 @@ if ('stopAtTarget' in settings) { if (!saved.settings || saved.settings.afterTar
 const st = { data: {}, ai: saved.ai || {}, groups: saved.groups || [], alerts: saved.alerts || [], last: saved.last || {}, lastAlert: saved.lastAlert || {},
   cash: saved.cash || [], lastTxn: saved.lastTxn ?? null, dayStartAt: saved.dayStartAt || 0,
   sweep: saved.sweep || null,
+  spreadSeen: saved.spreadSeen || {},
   subs: saved.subs || [], targetsHit: saved.targetsHit || {}, pausedUntil: saved.pausedUntil || 0, summaryDay: saved.summaryDay || null, dayKey: saved.dayKey || null, dayStart: saved.dayStart ?? null, account: null, fxUSD: null, lastUpdate: 0, lastBars: 0, errors: [] };
 const secret = saved.secret || crypto.randomBytes(32).toString('hex');
 let vapid = saved.vapid || null;
 if (webpush) { if (!vapid) vapid = webpush.generateVAPIDKeys(); webpush.setVapidDetails('mailto:' + (process.env.CONTACT_EMAIL || 'owner@example.com'), vapid.publicKey, vapid.privateKey); }
 let saveT = null;
 function save() { clearTimeout(saveT); saveT = setTimeout(() => {
-  const o = { sweep: st.sweep, acctKey: ACCT_KEY, cash: st.cash.slice(-500), lastTxn: st.lastTxn, dayStartAt: st.dayStartAt, targetsHit: st.targetsHit, settings, pausedUntil: st.pausedUntil, summaryDay: st.summaryDay, ai: st.ai, groups: st.groups.slice(-200), alerts: st.alerts.slice(0, 100), last: st.last, lastAlert: st.lastAlert, subs: st.subs, dayKey: st.dayKey, dayStart: st.dayStart, secret, vapid };
+  const o = { spreadSeen: st.spreadSeen, sweep: st.sweep, acctKey: ACCT_KEY, cash: st.cash.slice(-500), lastTxn: st.lastTxn, dayStartAt: st.dayStartAt, targetsHit: st.targetsHit, settings, pausedUntil: st.pausedUntil, summaryDay: st.summaryDay, ai: st.ai, groups: st.groups.slice(-200), alerts: st.alerts.slice(0, 100), last: st.last, lastAlert: st.lastAlert, subs: st.subs, dayKey: st.dayKey, dayStart: st.dayStart, secret, vapid };
   fs.writeFile(FILE + '.tmp', JSON.stringify(o), e => { if (!e) fs.rename(FILE + '.tmp', FILE, () => {}); });
 }, 300); }
 save();
@@ -102,7 +103,11 @@ async function refreshMarkets() {
     try {
       const bars = await broker.candles(sym, 5000);
       if (bars.length < 900) throw new Error('Not enough price history from the broker');
-      const pr = prices[sym]; d.spread = pr ? pr.spread : null;
+      // Use the real gap only while the market is open (weekend quotes are very wide); otherwise the usual gap seen when open.
+      const pr = prices[sym], openNow = st.marketOpenNow !== false; st.spreadSeen = st.spreadSeen || {};
+      if (openNow && pr && pr.spread > 0) st.spreadSeen[sym] = st.spreadSeen[sym] ? st.spreadSeen[sym] * .9 + pr.spread * .1 : pr.spread;
+      d.liveSpread = openNow && pr ? pr.spread : null;
+      d.spread = st.spreadSeen[sym] || (EIOCore.KNOWN[sym] && EIOCore.KNOWN[sym].spread) || (pr ? pr.spread : 0);
       d.a = E.analyze(bars, { minRank: 2, spread: d.spread || 0 });
       d.pat = core.patterns(d.a); d.err = null; d.ts = Date.now();
     } catch (e) { d.err = e.message; noteErr(sym + ': ' + e.message); }
