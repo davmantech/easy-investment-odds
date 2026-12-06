@@ -149,6 +149,7 @@ table.t{width:100%;border-collapse:collapse}table.t td,table.t th{padding:6px 4p
 <style>
 .lower{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;padding:0 max(3vw,14px) 24px;max-width:1440px;margin:0 auto}
 @media(max-width:900px){.lower{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:520px){.pmonth{display:none}}
 .alist{list-style:none;margin:0;padding:0;max-height:380px;overflow:auto}.alist li{padding:8px 0;border-bottom:1px solid var(--line);font-size:14px}
 footer{padding:16px max(3vw,14px) 40px;max-width:1440px;margin:0 auto;font-size:13px;color:var(--mute)}
 </style>
@@ -164,9 +165,15 @@ footer{padding:16px max(3vw,14px) 40px;max-width:1440px;margin:0 auto;font-size:
 .pt .ln{font-size:13px;display:flex;justify-content:space-between;gap:8px}
 .bar{height:8px;border-radius:4px;background:var(--steel);overflow:hidden;margin-top:8px}.bar i{display:block;height:100%;background:var(--up)}
 .pt a{color:var(--accent);font-size:13px}
+.pdrop>summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:12px;min-height:44px}
+.pdrop>summary::-webkit-details-marker{display:none}
+.pdrop>summary b{font-family:"Inter Tight",Inter,sans-serif;font-size:17px;flex:none}
+.pdrop>summary .gs{margin-left:auto;font-size:14px;text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pdrop>summary::after{content:"›";font-size:24px;line-height:1;color:var(--mute);transition:transform .15s}.pdrop[open]>summary::after{transform:rotate(90deg)}
 </style>
-<section class="perf"><div class="card"><div class="row" style="justify-content:space-between"><h3 style="margin:0">Profit &amp; loss</h3><button id="bTargets" style="min-height:38px">Set targets</button></div><div class="ptiles" id="ptiles"></div>
-<div id="sweep"></div><div id="tplan"></div><p class="small mute" style="margin:10px 0 0">Trading results only. Deposits and withdrawals made in your OANDA account are listed but never counted as profit or loss. To add or take out money, use the OANDA app or Hub.</p></div></section>
+<section class="perf"><details class="card pdrop" id="pDrop"><summary><b>Profit &amp; loss</b><span class="gs" id="pSum"></span></summary>
+<div class="row" style="justify-content:flex-end;margin-top:10px"><button id="bTargets" style="min-height:38px">Set targets</button></div><div class="ptiles" id="ptiles"></div>
+<div id="sweep"></div><div id="tplan"></div><p class="small mute" style="margin:10px 0 0">Trading results only. Deposits and withdrawals made in your OANDA account are listed but never counted as profit or loss. To add or take out money, use the OANDA app or Hub.</p></details></section>
 <footer>Easy Investment Odds reads trend, momentum, volatility, breakouts, support and resistance, time-of-day habits, the US dollar and the news, then replays its own rules over recent weeks to show how often they actually worked. Those are odds, not promises: losing trades will happen, and the stop loss on every trade keeps each loss to the amount you chose. Practise on the practice account first. This is a decision tool, not financial advice.</footer>
 </div>
 
@@ -343,7 +350,9 @@ function todHTML(x){const P=x.pat;if(!P||!P.hours.length)return '';const mx=Math
  const ses=P.sessions.map(s=>`<tr><td>${esc(s.k)}</td><td class="r num">${s.n}</td><td class="r num">${Math.round(s.win*100)}%</td><td class="r num ${s.avg>=0?'up':'down'}">${s.avg>=0?'+':''}${s.avg.toFixed(2)}R</td></tr>`).join('');
  return `<div class="card wide"><h3>Time-of-day patterns (your time)</h3><div class="tod">${cols}</div><p class="small mute">Top: average move each hour (solid = consistent, faded = noise). Bottom: how busy it usually is. Outlined = now.</p>
  <div class="grid2"><table class="t small"><thead><tr><th>Hour</th><th>Tendency</th><th>Activity</th></tr></thead><tbody>${next}</tbody></table>${ses?`<table class="t small"><thead><tr><th>Session</th><th class="r">Signals</th><th class="r">Won</th><th class="r">Avg</th></tr></thead><tbody>${ses}</tbody></table>`:''}</div></div>`}
-function renderPerf(){const P=D.perf;if(!P)return;const L={day:'Today',week:'This week',month:'This month',all:'All time'},T={day:'daily',week:'weekly',month:'monthly'};
+function renderPerf(){const P=D.perf;if(!P)return;
+ const f=x=>`<span class="${x.pl>0?'up':x.pl<0?'down':''}">${x.pl>=0?'+':''}${money(x.pl)}</span>`;
+ $('#pSum').innerHTML=`Today ${f(P.day)} · Week ${f(P.week)}<span class="pmonth"> · Month ${f(P.month)}</span>`;const L={day:'Today',week:'This week',month:'This month',all:'All time'},T={day:'daily',week:'weekly',month:'monthly'};
  $('#ptiles').innerHTML=['day','week','month','all'].map(k=>{const x=P[k];const tg=x.target?`<div class="bar" aria-label="Target progress"><i style="width:${Math.max(0,Math.min(100,x.pl/x.target*100))}%"></i></div><div class="ln"><span>${x.hit?'<b class="up">Target reached ✓</b>':`${T[k][0].toUpperCase()+T[k].slice(1)} target ${money(x.target)}`}</span><span class="num">${x.hit?'':Math.max(0,Math.round(x.pl/x.target*100))+'%'}</span></div>`:(k==='all'?'':`<div class="ln mute"><span>No ${T[k]} target set</span></div>`);
   return `<div class="pt"><div class="lab">${L[k]}</div><b class="big num ${x.pl>0?'up':x.pl<0?'down':''}">${x.pl>=0?'+':''}${money(x.pl)}</b>
   <div class="ln"><span>${x.n} trade${x.n===1?'':'s'} · ${x.wins} won${x.n?` (${Math.round(x.winRate*100)}%)`:''}</span></div>
@@ -468,6 +477,8 @@ function openSettingsAt(id){$('#bSet').click();for(const g of document.querySele
 $('#sYes').onclick=async()=>{const w=[...document.querySelectorAll('#sWatch input:checked')].map(i=>i.value);if(w.length>10){say('Pick up to 10 markets.');return}
  try{await api('/api/settings',{risk:$('#sRisk').value,dayLimit:$('#sDay').value,maxOpen:$('#sMax').value,alertRank:$('#sGrade').value,autoTrade:$('#sAuto').checked,targetDay:+$('#sTD').value||0,targetWeek:+$('#sTW').value||0,targetMonth:+$('#sTM').value||0,afterTarget:$('#sAfter').value,smartSize:$('#sSmart').checked,sweepPct:+$('#sSweep').value||50,weeklyReport:$('#sWR').checked,monthlyReport:$('#sMR').checked,maxPerDay:$('#sPerDay').value,lossPause:$('#sPause').value,goodSessions:$('#sGood').checked,summaryHour:$('#sSum').value,watch:w,tz:$('#sTz').value.trim()||'Australia/Adelaide'});{const z=$('#sZoom').value==='1';document.documentElement.classList.toggle('compact',z);try{localStorage.setItem('eio:compact',z?'1':'0')}catch(e){}drawChart()}$('#mSet').hidden=true;say('Saved.');setTimeout(load,1500)}catch(e){say(e.message)}};
 $('#mSet').addEventListener('click',async e=>{if(e.target.id!=='sResume')return;try{await api('/api/settings',{...D.settings,resume:true});$('#mSet').hidden=true;say('Auto-trading restarted.');setTimeout(load,1000)}catch(err){say(err.message)}});
+try{if(localStorage.getItem('eio:pDrop')==='1')$('#pDrop').open=true}catch(e){}
+$('#pDrop').addEventListener('toggle',e=>{try{localStorage.setItem('eio:pDrop',e.target.open?'1':'0')}catch(err){}});
 document.addEventListener('change',async e=>{if(e.target.id!=='sweepSw')return;const on=e.target.checked;try{await api('/api/settings',{...D.settings,sweepOn:on});D.settings.sweepOn=on;if(D.sweep)D.sweep.on=on;renderSweep();say(on?'Pay-yourself reminder on: every Monday.':'Pay-yourself reminder off.')}catch(err){e.target.checked=!on;say(err.message)}});
 document.addEventListener('change',async e=>{if(e.target.id!=='autoSw')return;const on=e.target.checked;
  if(on&&!confirm2()){e.target.checked=false;return}
