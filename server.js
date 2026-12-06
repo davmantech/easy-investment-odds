@@ -321,11 +321,12 @@ let busy = false;
 async function tick(force) {
   if (busy) return; busy = true;
   try {
-    const open = MOCK || core.marketOpen();
+    const open = (MOCK && !process.env.MOCK_CLOSED) || core.marketOpen(); st.marketOpenNow = open;
     if (MOCK) broker.advance && broker.advance();
     await refreshAccount();
     const due = force || MOCK || Date.now() - st.lastBars >= REFRESH_MIN * 6e4;
-    if (open && due) await refreshMarkets();
+    const noData = settings.watch.some(sym => !st.data[sym] || !st.data[sym].a);
+    if ((open && due) || force || (noData && Date.now() - st.lastBars >= 6e4)) await refreshMarkets(); // weekends: still load Friday's prices once
     applyTargetMode(); for (const sym of settings.watch) core.decide(sym);
     await manageTrades();
     for (const sym of settings.watch) core.decide(sym); // groups may have changed

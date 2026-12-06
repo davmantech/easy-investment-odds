@@ -113,7 +113,8 @@ function EIOCore(env){
   if(RANK[g]){cr=RANK[g];if(hist&&bt.avgR>=.3)cr++;if(newsC)cr--;if(warn.length>=2)cr--;if(hist&&bt.avgR<0){bench=true;cr=0}}
   cr=Math.max(0,Math.min(3,cr));const conf=['','Low','Medium','High'][cr],nOpen=groups().length,mine=groups().find(x=>x.sym===sym);
   let A;
-  if(locked())A=['Stop for today','You have reached your daily loss limit. Stopping now protects your account.','mute'];
+  if(st.marketOpenNow===false)A=['Markets closed',"Showing Friday's close. The app starts watching again when markets reopen on Monday morning (Adelaide time).",'mute'];
+  else if(locked())A=['Stop for today','You have reached your daily loss limit. Stopping now protects your account.','mute'];
   else if(mine)A=[`You're in a ${mine.dir>0?'BUY':'SELL'} trade`,'The app is managing it for you. See "Your open trades".','mute'];
   else if(bench)A=['Skip this market for now',`The method has been losing money on ${m.name} lately, so the app is leaving it alone until that changes.`,'mute'];
   else if(!RANK[g])A=['Wait','Nothing worth trading here right now. Most hours have no good trade, and waiting is part of the plan.','mute'];
