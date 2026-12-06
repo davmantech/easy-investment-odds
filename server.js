@@ -406,6 +406,7 @@ const server = http.createServer(async (req, res) => {
       if (p === '/api/statement.csv') { const k = ['day', 'week', 'month', 'all'].includes(url.searchParams.get('period')) ? url.searchParams.get('period') : 'all';
         res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Disposition': `attachment; filename="Easy-Investment-Odds-statement-${k}-${localDay()}.csv"` }); return res.end(statementCSV(k)); }
       if (p === '/api/logout') return send(res, 200, { ok: true }, { 'Set-Cookie': 'eio=; Path=/; Max-Age=0' });
+      if (p === '/api/push/key') return send(res, 200, { key: vapid ? vapid.publicKey : null });
       if (req.method !== 'POST') return send(res, 405, { error: 'Method not allowed' });
       const b = await body(req);
       if (p === '/api/trade') { const g = await placeTrade(String(b.sym), +b.entry || null, false); await tick(); return send(res, 200, { ok: true, group: g }); }
@@ -430,7 +431,6 @@ const server = http.createServer(async (req, res) => {
       }
       if (p === '/api/mock-sweep' && MOCK) { st.sweep = null; if (b.fakePL) st.groups.push({ id: 'fake', sym: 'XAU_USD', dir: 1, closed: true, closedAt: Date.now(), openedAt: Date.now(), pl: +b.fakePL, flags: {}, tradeIds: [] }); const g = st.groups.filter(x => x.closed); for (const x of g) x.closedAt -= 7 * 864e5; await payYourself(Date.now()); return send(res, 200, { ok: true, sweep: st.sweep }); }
       if (p === '/api/mock-transfer' && MOCK) { broker.mockTransfer(+b.amount || 0); await tick(); return send(res, 200, { ok: true }); }
-      if (p === '/api/push/key') return send(res, 200, { key: vapid ? vapid.publicKey : null });
       if (p === '/api/push/subscribe') { if (b.sub && b.sub.endpoint && !st.subs.some(s => s.endpoint === b.sub.endpoint)) { st.subs.push(b.sub); save(); } await notify('Alerts are on', 'You will get a notification here for strong setups and for anything that happens to your trades.', { kind: 'info' }); return send(res, 200, { ok: true }); }
       return send(res, 404, { error: 'Not found' });
     }
