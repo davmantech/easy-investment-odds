@@ -117,7 +117,11 @@ async function refreshMarkets() {
     try {
       let bars;
       if (d.raw && d.raw.length >= 900 && Date.now() - (d.rawFull || 0) < 6 * 36e5) bars = mergeBars(d.raw, await withRetry(() => broker.candles(sym, 60)));
-      else { bars = await withRetry(() => broker.candles(sym, 5000)); d.rawFull = Date.now(); }
+      else {
+        // full history; if OANDA keeps timing out on the big request, fall back to smaller ones (still enough for the analysis)
+        let err; for (const n of [5000, 3000, 1500]) { try { bars = await withRetry(() => broker.candles(sym, n), 2); break; } catch (e) { err = e; } }
+        if (!bars) throw err; d.rawFull = Date.now();
+      }
       d.raw = bars;
       if (bars.length < 900) throw new Error('Not enough price history from the broker');
       // Use the real gap only while the market is open (weekend quotes are very wide); otherwise the usual gap seen when open.
