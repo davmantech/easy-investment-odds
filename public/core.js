@@ -21,6 +21,13 @@ const KNOWN={
  'USD_CHF':{name:'US dollar / Swiss franc',unit:'US dollars',lot:100000,base:.88,vol:.0004,fx:1,spread:.0002},
  'USD_CAD':{name:'US dollar / Canadian dollar',unit:'US dollars',lot:100000,base:1.37,vol:.00035,fx:1,spread:.0002},
  'NZD_USD':{name:'Kiwi dollar / US dollar',unit:'Kiwi dollars',lot:100000,base:.59,vol:.0005,fx:1,spread:.0002}};
+// One-tap risk modes: each sets this bundle of safety settings. Changing any of them by hand makes the mode "Custom".
+const MODES={
+ low:{label:'Low risk',risk:.5,dayLimit:1.5,maxOpen:1,alertRank:3,rebound:false,maxMarginPct:10,lossPause:2,maxPerDay:3},
+ medium:{label:'Medium risk',risk:1,dayLimit:3,maxOpen:2,alertRank:2,rebound:false,maxMarginPct:20,lossPause:2,maxPerDay:4},
+ high:{label:'High risk',risk:2,dayLimit:5,maxOpen:3,alertRank:2,rebound:true,maxMarginPct:30,lossPause:3,maxPerDay:6}};
+const MODE_KEYS=['risk','dayLimit','maxOpen','alertRank','rebound','maxMarginPct','lossPause','maxPerDay'];
+const modeOf=s=>Object.keys(MODES).find(k=>MODE_KEYS.every(f=>MODES[k][f]===s[f]))||'custom';
 const DEFAULT_SETTINGS={tz:'Australia/Adelaide',risk:1,dayLimit:3,maxOpen:2,alertRank:2,autoTrade:false,confirm:true,
  maxPerDay:4,lossPause:2,goodSessions:true,summaryHour:7,
  targetDay:0,targetWeek:0,targetMonth:0,afterTarget:'stop',smartSize:true,rebound:false,maxMarginPct:20,sweepOn:true,sweepPct:50,weeklyReport:true,monthlyReport:true,
@@ -144,7 +151,7 @@ function EIOCore(env){
   else if(bench)A=['Skip this market for now',`The ${strat==='rebound'?'rebound method':'method'} has been losing money on ${m.name} lately, so the app is leaving it alone until that changes.`,'mute'];
   else if(!RANK[g])A=['Wait','Nothing worth trading here right now. Most hours have no good trade, and waiting is part of the plan.','mute'];
   else if(flags.length)A=['Wait: big news coming','Prices can jump wildly around major news. The app will look again afterwards.','warn'];
-  else if(cr<Math.min(2,S().alertRank||2))A=['Weak signal: better to skip','The signals only partly agree. Not worth the risk.','mute'];
+  else if(cr<(S().alertRank||2))A=['Weak signal: better to skip',S().alertRank===3&&cr===2?'Medium confidence only, and your setting is high confidence only.':'The signals only partly agree. Not worth the risk.','mute'];
   else if(nOpen>=S().maxOpen)A=[`Good ${dir>0?'buy':'sell'}, but you already have ${nOpen} trades open`,'The app keeps your total risk small by limiting open trades.','warn'];
   else A=[`${dir>0?'BUY':'SELL'} now${strat==='rebound'?' (rebound)':''}`,`${conf} confidence${strat==='rebound'?' · a bounce inside a sideways range':''}`,dir>0?'up':'down'];
   const p={sym,score:sc,grade:g,dir:RANK[g]?dir:0,action:A[0],sub:A[1],cls:A[2],conf,cr,bench,why,warn,flags,price,go:A[2]==='up'||A[2]==='down',ts:now(),strategy:strat};
@@ -183,6 +190,6 @@ function EIOCore(env){
 
  return {leverage,symOpen,kindOf,nextOpen,isWeekendClose,openLabel,KNOWN,DEFAULT_SETTINGS,meta,quoteToUSD,fp,money,tloc,etParts,marketOpen,calendarRisk,sessions,sessionOf,hKey,hLab,WD,etWd,patterns,sigH,activity,hourNow,aiTime,usdStrength,groups,todayPL,openLoss,dayRoom,locked,decide,tapText,grade,RANK}
 }
-EIOCore.KNOWN=KNOWN;EIOCore.DEFAULT_SETTINGS=DEFAULT_SETTINGS;
+EIOCore.KNOWN=KNOWN;EIOCore.MODES=MODES;EIOCore.MODE_KEYS=MODE_KEYS;EIOCore.modeOf=modeOf;EIOCore.DEFAULT_SETTINGS=DEFAULT_SETTINGS;
 if(typeof module!=='undefined')module.exports=EIOCore;else root.EIOCore=EIOCore;
 })(typeof window!=='undefined'?window:globalThis);

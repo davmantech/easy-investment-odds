@@ -487,6 +487,11 @@ const server = http.createServer(async (req, res) => {
       if (p === '/api/close-all') { for (const g of core.groups()) await closeGroup(g, 'emergency stop'); for (const t of st.others || []) { try { await broker.closeTrade(t.id); } catch (e) { if (e.status !== 404) noteErr('Close ' + t.id + ': ' + e.message); } } settings.autoTrade = false; save(); await notify('Emergency stop', 'All open trades were closed (including any opened outside the app) and auto-trading was switched off.', { kind: 'kill' }); await tick(); return send(res, 200, { ok: true }); }
       if (p === '/api/refresh') { await tick(true); return send(res, 200, { ok: true }); }
       if (p === '/api/research') { await research(String(b.sym)); core.decide(String(b.sym)); return send(res, 200, { ok: true }); }
+      if (p === '/api/mode') {
+        const M = EIOCore.MODES[b.mode]; if (!M) return send(res, 400, { error: 'Unknown mode' });
+        for (const k of EIOCore.MODE_KEYS) settings[k] = M[k];
+        save(); tick(true); return send(res, 200, { ok: true, settings });
+      }
       if (p === '/api/settings') {
         const num = (v, lo, hi, d) => { v = +v; return isNaN(v) ? d : Math.min(hi, Math.max(lo, v)); };
         settings.risk = num(b.risk, .1, 5, settings.risk); settings.dayLimit = num(b.dayLimit, .5, 10, settings.dayLimit); settings.maxOpen = Math.round(num(b.maxOpen, 1, 5, settings.maxOpen));

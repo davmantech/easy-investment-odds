@@ -95,6 +95,7 @@ header{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;justify-cont
 @media(max-width:700px){.tr{grid-template-columns:1fr 1fr}.tr>:first-child{grid-column:1/-1}.tr>button{grid-column:1/-1}}
 </style>
 <div class="wrap">
+ <section class="autobar modebar" id="modebar"></section>
  <section class="autobar" id="autobar"></section>
  <section class="hero" id="hero" aria-live="polite"></section>
  <section class="card" id="tradesCard" hidden><div class="row" style="justify-content:space-between;margin-bottom:10px"><h3 style="margin:0">Your open trades</h3><button class="danger" id="bKill">Emergency stop: close everything</button></div><div class="trades" id="trades"></div></section>
@@ -210,6 +211,7 @@ footer{padding:16px max(3vw,14px) 40px;max-width:1440px;margin:0 auto;font-size:
  <h2 id="sTitle">Settings</h2>
  <p class="help" style="margin-bottom:12px">Tap a group to open it. Nothing changes until you press Save.</p>
  <details class="grp" id="g-safety"><summary><b>Safety rules</b><span class="gs" id="gsSafety"></span></summary><div class="gb">
+  <p class="help" style="margin:0 0 10px">The Low / Medium / High risk buttons on the main screen set these for you. Changing one here makes your mode "Custom".</p>
   <div class="fgrid">
    <label>Risk per trade (% of balance)<input id="sRisk" type="number" step="0.1" min="0.1" max="5"></label>
    <label>Daily loss limit (% of balance)<input id="sDay" type="number" step="0.5" min="0.5" max="10"></label>
@@ -294,7 +296,7 @@ var start=function(){$('#login').hidden=true;$('#app').hidden=false;load();clear
 
 /* ---------- render ---------- */
 const mk=sym=>D.markets.find(m=>m.sym===sym);
-function render(){renderTop();renderAuto();renderHero();renderTrades();renderWatch();renderDetail();renderLower()}
+function render(){renderTop();renderMode();renderAuto();renderHero();renderTrades();renderWatch();renderDetail();renderLower()}
 function renderTop(){const a=D.account;
  $('#envPill').className='pill '+(D.mock?'sim':D.live?'live':'prac');$('#envPill').textContent=D.mock?'Simulator (fake money)':D.live?'LIVE ACCOUNT — real money':'Practice account (no real money)';
  $('#dot').className='dot'+(D.marketOpen||D.mock?' on':'');const MI=D.marketInfo||{},nOpen=D.markets.filter(m=>m.open).length;$('#feed').textContent=D.mock?'Watching markets 24/7':!D.marketOpen?`Markets closed · opens ${MI.nextOpenLabel||''}`:nOpen<D.markets.length?`${nOpen} of ${D.markets.length} markets open`:'All markets open · watching 24/7';
@@ -304,6 +306,9 @@ function renderTop(){const a=D.account;
  const er=D.errors&&D.errors[0];$('#errBanner').hidden=!(er&&Date.now()-er.t<10*6e4);if(er)$('#errBanner').textContent='Problem: '+er.msg;
  if(!D.push)$('#bPush').hidden=true}
 function autoLine(){const a=D.auto;if(!a||!a.on)return '';if(a.pausedUntil)return `<p class="warn" style="opacity:1">Auto-trading paused until ${esc(tloc(a.pausedUntil))} after losses in a row.</p>`;return `<p>Auto-trading on · ${a.today} of ${D.settings.maxPerDay} automatic trades used today</p>`}
+const MODE_TXT={low:'Smallest trades (0.5% risk), one trade at a time, high-confidence setups only, stops for the day at −1.5%',medium:'1% risk per trade, up to 2 trades, medium and high confidence, stops for the day at −3%',high:'2% risk per trade, up to 3 trades, rebound trades on, stops for the day at −5%. Bigger swings both ways',custom:'You have changed individual safety settings. Pick a mode to go back to a preset'};
+function renderMode(){const cur=EIOCore.modeOf(D.settings);
+ $('#modebar').innerHTML=`<div style="flex:1 1 260px"><b>Risk mode: ${cur==='custom'?'Custom':esc(EIOCore.MODES[cur].label)}</b><br><span class="small mute">${MODE_TXT[cur]}</span></div><div class="tfs" role="group" aria-label="Risk mode">${['low','medium','high'].map(k=>`<button data-mode="${k}" aria-pressed="${cur===k}">${k[0].toUpperCase()+k.slice(1)}</button>`).join('')}</div>`}
 function renderAuto(){const b=$('#autobar'),a=D.auto||{},on=!!D.settings.autoTrade;
  if(D.live){b.innerHTML='<span class="small">Auto-trading is off on a live account. You confirm every trade.</span>';return}
  b.innerHTML=`<label class="sw" style="border:0;padding:0;background:none"><input type="checkbox" id="autoSw" role="switch" ${on?'checked':''}><span><b>Auto-trading ${on?'ON':'OFF'}</b><br><span class="small mute">${on?(a.targetRest?`Resting: ${a.targetRest==='day'?'daily':a.targetRest==='week'?'weekly':'monthly'} profit target reached`:a.reduced?`Target reached: ${D.settings.afterTarget==='halfBoth'?'half-size trades, ':''}take-profits 50% closer`:a.pausedUntil?`Paused until ${esc(tloc(a.pausedUntil))} after losses in a row`:`The app places trades by itself · ${a.today||0} of ${D.settings.maxPerDay} used today`):'Turn on to let the app trade the practice account by itself'}</span></span></label><button id="autoMore">Safety settings</button><label class="sw" style="border:0;padding:0;background:none;flex-basis:100%"><input type="checkbox" id="rebSw" role="switch" ${D.settings.rebound?'checked':''}><span><b>Rebound trades ${D.settings.rebound?'ON':'OFF'}</b><br><span class="small mute">${D.settings.rebound?'Also trades bounces inside sideways ranges, when there is no trend to follow':'Turn on to also trade bounces when the market is going sideways'}</span></span></label>`}
@@ -484,7 +489,8 @@ $('#cYes').onclick=async()=>{const b=$('#cYes');b.disabled=true;b.textContent='P
 $('#bKill').onclick=async()=>{if(!$('#bKill').dataset.armed){$('#bKill').dataset.armed=1;$('#bKill').textContent='Tap again to close ALL trades (including OANDA ones)';setTimeout(()=>{delete $('#bKill').dataset.armed;$('#bKill').textContent='Emergency stop: close everything'},5000);return}
  try{await api('/api/close-all',{});say('All trades closed and auto-trading switched off.');await load()}catch(e){say(e.message)}};
 document.addEventListener('click',async e=>{
- const t=e.target.closest('[data-sym],[data-go],[data-tf],[data-close],[data-closeo],#bPlace,#doAI,#doAI2');if(!t)return;
+ const t=e.target.closest('[data-mode],[data-sym],[data-go],[data-tf],[data-close],[data-closeo],#bPlace,#doAI,#doAI2');if(!t)return;
+ if(t.dataset.mode){const k=t.dataset.mode;if(k===EIOCore.modeOf(D.settings))return;try{const r=await api('/api/mode',{mode:k});D.settings=r.settings;say(`${EIOCore.MODES[k].label} mode on. ${MODE_TXT[k]}.`);render();setTimeout(load,1200)}catch(err){say(err.message)}return}
  if(t.dataset.sym||t.dataset.go){st.sel=t.dataset.sym||t.dataset.go;st.off=0;history.replaceState(null,'','#'+st.sel);renderWatch();renderDetail();if(t.dataset.go||innerWidth<900)$('#detail').scrollIntoView({behavior:'smooth'})}
  else if(t.dataset.tf){st.tf=t.dataset.tf;st.off=0;renderDetail();if(isSmall(st.tf))loadSmall()}
  else if(t.dataset.close){if(t.dataset.armed){t.disabled=true;try{await api('/api/close',{id:t.dataset.close});say('Trade closed.');await load()}catch(err){say(err.message)}}else{t.dataset.armed=1;t.textContent='Tap again to confirm'}}
