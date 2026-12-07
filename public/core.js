@@ -23,7 +23,7 @@ const KNOWN={
  'NZD_USD':{name:'Kiwi dollar / US dollar',unit:'Kiwi dollars',lot:100000,base:.59,vol:.0005,fx:1,spread:.0002}};
 const DEFAULT_SETTINGS={tz:'Australia/Adelaide',risk:1,dayLimit:3,maxOpen:2,alertRank:2,autoTrade:false,confirm:true,
  maxPerDay:4,lossPause:2,goodSessions:true,summaryHour:7,
- targetDay:0,targetWeek:0,targetMonth:0,afterTarget:'stop',smartSize:true,rebound:false,sweepOn:true,sweepPct:50,weeklyReport:true,monthlyReport:true,
+ targetDay:0,targetWeek:0,targetMonth:0,afterTarget:'stop',smartSize:true,rebound:false,maxMarginPct:20,sweepOn:true,sweepPct:50,weeklyReport:true,monthlyReport:true,
  watch:['XAU_USD','WTICO_USD','BCO_USD','EUR_USD','GBP_USD','USD_JPY','AUD_USD']};
 
 function EIOCore(env){
@@ -48,6 +48,8 @@ function EIOCore(env){
   if(k==='brent'){const {wd,m}=zParts('Europe/London',d);if(wd==='Sat')return false;if(wd==='Sun')return m>=1381;if(wd==='Fri')return m<1319&&!(m<61);
    if(m>=1319&&m<1325)return false;if(wd!=='Mon'&&m<61)return false;if(m>=1379)return false;return true}
   const {wd,m}=zParts('America/New_York',d);if(wd==='Sat')return false;if(wd==='Sun')return m>=1080;if(wd==='Fri')return m<1020;return !(m>=1020&&m<1080)}
+ // Retail leverage limits in Australia (ASIC): 30:1 major FX, 20:1 minor FX and gold, 10:1 other commodities
+ function leverage(sym){const majors=['EUR_USD','GBP_USD','USD_JPY','AUD_USD','USD_CHF','USD_CAD','NZD_USD'];return majors.includes(sym)?30:(KNOWN[sym]&&KNOWN[sym].fx)||sym==='XAU_USD'?20:10}
  function marketOpen(d,sym){if(sym)return symOpen(sym,d);return (S().watch||['XAU_USD']).some(x=>symOpen(x,d))}
  // Next time the market opens (15-minute steps cover half-hour zones like Adelaide)
  function nextOpen(t,sym){t=t||now();let c=Math.ceil(t/3e5)*3e5;for(let k=0;k<4*24*12&&!marketOpen(new Date(c),sym);k++)c+=3e5;
@@ -139,7 +141,7 @@ function EIOCore(env){
   else if(bench)A=['Skip this market for now',`The ${strat==='rebound'?'rebound method':'method'} has been losing money on ${m.name} lately, so the app is leaving it alone until that changes.`,'mute'];
   else if(!RANK[g])A=['Wait','Nothing worth trading here right now. Most hours have no good trade, and waiting is part of the plan.','mute'];
   else if(flags.length)A=['Wait: big news coming','Prices can jump wildly around major news. The app will look again afterwards.','warn'];
-  else if(cr<2)A=['Weak signal: better to skip','The signals only partly agree. Not worth the risk.','mute'];
+  else if(cr<Math.min(2,S().alertRank||2))A=['Weak signal: better to skip','The signals only partly agree. Not worth the risk.','mute'];
   else if(nOpen>=S().maxOpen)A=[`Good ${dir>0?'buy':'sell'}, but you already have ${nOpen} trades open`,'The app keeps your total risk small by limiting open trades.','warn'];
   else A=[`${dir>0?'BUY':'SELL'} now${strat==='rebound'?' (rebound)':''}`,`${conf} confidence${strat==='rebound'?' · a bounce inside a sideways range':''}`,dir>0?'up':'down'];
   const p={sym,score:sc,grade:g,dir:RANK[g]?dir:0,action:A[0],sub:A[1],cls:A[2],conf,cr,bench,why,warn,flags,price,go:A[2]==='up'||A[2]==='down',ts:now(),strategy:strat};
@@ -148,8 +150,13 @@ function EIOCore(env){
   if(p.dir){const risk=stopATR*L.atr,tf=R?R.tp:1;Object.assign(p,{entry:price,risk,sl:price-dir*risk,tp1:price+dir*t1*risk*tf,tp2:price+dir*t2*risk*tf,reduced:R||null});
    const acct=st.account;p.riskAmt=acct?acct.balance*S().risk/100:null;const usdPer=st.fxUSD;const q=quoteToUSD(sym,price);
    if(p.riskAmt&&S().smartSize&&p.go){ // size by setup quality only, never by distance from a target
-    const good=hist&&btU.avgR>=.3,m=cr>=3&&good?1.25:cr>=3?1:.75;p.sizeMult=m;p.riskAmt=Math.min(p.riskAmt*m,acct.balance*.05)}
-   if(p.riskAmt&&usdPer&&q){if(R&&R.size<1)p.riskAmt*=R.size;const u=Math.floor(p.riskAmt*usdPer/(risk*q));p.half=Math.floor(u/2);p.units=p.half>=1?p.half*2:u}
+    const good=hist&&btU.avgR>=.3,m=cr>=3&&good?1.25:cr>=3?1:cr>=2?.75:.5;p.sizeMult=m;p.riskAmt=Math.min(p.riskAmt*m,acct.balance*.05)}
+   if(p.riskAmt&&!S().smartSize&&p.go&&cr<2){p.sizeMult=.5;p.riskAmt*=.5} // low confidence: half size
+   if(p.riskAmt&&usdPer&&q){if(R&&R.size<1)p.riskAmt*=R.size;let u=Math.floor(p.riskAmt*usdPer/(risk*q));
+    // keep the money committed (margin) under the chosen % of the balance
+    const pct=S().maxMarginPct||20,marginPerUnit=price*q/usdPer/leverage(sym),maxU=Math.floor(acct.balance*pct/100/marginPerUnit);
+    if(maxU>0&&u>maxU){p.riskAmt*=maxU/u;u=maxU;p.marginCapped=pct}
+    p.margin=u*marginPerUnit;p.half=Math.floor(u/2);p.units=p.half>=1?p.half*2:u}
    if(p.go&&!(p.units>=1)){p.go=false;p.action='Too small to trade';p.sub=`Your risk per trade is too small for even 1 unit of ${m.name}.`;p.cls='mute'}}
   d.plan=p;return p}
 
@@ -161,6 +168,7 @@ function EIOCore(env){
    lines.push(`Take profit on the first at <b>${L(p.tp1)}</b> and on the second at <b>${L(p.tp2)}</b>.`);
    lines.push('When the first one closes in profit, <b>move the second one\'s stop to your entry price</b> automatically, so it can\'t lose.');}
   else{lines.push(`Open one <b>${side}</b> trade on ${m.name} of <b>${u(p.units)}</b> at about ${L(p.entry)}.`);lines.push(`Stop loss <b>${L(p.sl)}</b> (you lose about ${money(p.riskAmt)} if hit), take profit <b>${L(p.tp1)}</b>.`)}
+  if(p.margin)lines.push(`<span class="mute">Money committed (margin): about ${money(p.margin)}${p.marginCapped?`, kept under your ${p.marginCapped}% limit by making the trade smaller`:''}.</span>`);
   if(p.sizeMult&&p.sizeMult!==1)lines.push(`<span class="mute">Trade size: ${Math.round(p.sizeMult*100)}% of your normal, because this is a ${p.conf.toLowerCase()}-confidence setup${p.sizeMult>1?' on a market where the method has been working':''}.</span>`);
   if(p.reduced)lines.push(p.reduced.size<1?'<span class="warn">Profit target reached, so this trade is half size with take-profits 50% closer.</span>':'<span class="warn">Profit target reached, so the take-profits are 50% closer (same size).</span>');
   lines.push('Close anything still open after 24 hours, and warn you if the market turns against you.');
@@ -168,7 +176,7 @@ function EIOCore(env){
   if(p.dir<0)lines.push('<span class="mute">A SELL (also called "short") makes money if the price falls.</span>');
   return lines}
 
- return {symOpen,kindOf,nextOpen,isWeekendClose,openLabel,KNOWN,DEFAULT_SETTINGS,meta,quoteToUSD,fp,money,tloc,etParts,marketOpen,calendarRisk,sessions,sessionOf,hKey,hLab,WD,etWd,patterns,sigH,activity,hourNow,aiTime,usdStrength,groups,todayPL,locked,decide,tapText,grade,RANK}
+ return {leverage,symOpen,kindOf,nextOpen,isWeekendClose,openLabel,KNOWN,DEFAULT_SETTINGS,meta,quoteToUSD,fp,money,tloc,etParts,marketOpen,calendarRisk,sessions,sessionOf,hKey,hLab,WD,etWd,patterns,sigH,activity,hourNow,aiTime,usdStrength,groups,todayPL,locked,decide,tapText,grade,RANK}
 }
 EIOCore.KNOWN=KNOWN;EIOCore.DEFAULT_SETTINGS=DEFAULT_SETTINGS;
 if(typeof module!=='undefined')module.exports=EIOCore;else root.EIOCore=EIOCore;

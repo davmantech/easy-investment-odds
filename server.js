@@ -15,8 +15,8 @@ const PORT = +process.env.PORT || 3000;
 const MOCK = process.env.OANDA_MOCK === '1';
 const DATA = process.env.DATA_DIR || path.join(__dirname, 'data');
 const PASSWORD = process.env.APP_PASSWORD || (MOCK ? 'demo' : '');
-const REFRESH_MIN = Math.max(1, +process.env.REFRESH_MINUTES || 2);
-const TICK_MS = MOCK ? (+process.env.MOCK_TICK_MS || 15000) : 60000;
+const REFRESH_MIN = Math.max(1, +process.env.REFRESH_MINUTES || 1);
+const TICK_MS = MOCK ? (+process.env.MOCK_TICK_MS || 15000) : 30000;
 if (!PASSWORD) { console.error('Set APP_PASSWORD so nobody else can use your trading account.'); process.exit(1); }
 fs.mkdirSync(DATA, { recursive: true });
 
@@ -464,7 +464,7 @@ const server = http.createServer(async (req, res) => {
       if (p === '/api/push/key') return send(res, 200, { key: vapid ? vapid.publicKey : null });
       if (req.method !== 'POST') return send(res, 405, { error: 'Method not allowed' });
       const b = await body(req);
-      if (p === '/api/trade') { const g = await placeTrade(String(b.sym), +b.entry || null, false); await tick(); return send(res, 200, { ok: true, group: g }); }
+      if (p === '/api/trade') { const g = await placeTrade(String(b.sym), +b.entry || null, false); for (const x of settings.watch) core.decide(x); await tick(); return send(res, 200, { ok: true, group: g }); }
       if (p === '/api/close') { const g = st.groups.find(x => x.id === b.id && !x.closed); if (!g) return send(res, 404, { error: 'Trade not found' }); await closeGroup(g, 'you closed it'); await tick(); return send(res, 200, { ok: true }); }
       if (p === '/api/close-all') { for (const g of core.groups()) await closeGroup(g, 'emergency stop'); settings.autoTrade = false; save(); await notify('Emergency stop', 'All trades opened by the app were closed and auto-trading was switched off.', { kind: 'kill' }); await tick(); return send(res, 200, { ok: true }); }
       if (p === '/api/refresh') { await tick(true); return send(res, 200, { ok: true }); }
@@ -472,7 +472,7 @@ const server = http.createServer(async (req, res) => {
       if (p === '/api/settings') {
         const num = (v, lo, hi, d) => { v = +v; return isNaN(v) ? d : Math.min(hi, Math.max(lo, v)); };
         settings.risk = num(b.risk, .1, 5, settings.risk); settings.dayLimit = num(b.dayLimit, .5, 10, settings.dayLimit); settings.maxOpen = Math.round(num(b.maxOpen, 1, 5, settings.maxOpen));
-        settings.alertRank = b.alertRank == 3 ? 3 : 2; settings.autoTrade = !!b.autoTrade && !LIVE;
+        settings.alertRank = b.alertRank == 3 ? 3 : b.alertRank == 1 ? 1 : 2; settings.maxMarginPct = Math.round(num(b.maxMarginPct, 5, 100, settings.maxMarginPct || 20)); settings.autoTrade = !!b.autoTrade && !LIVE;
         settings.maxPerDay = Math.round(num(b.maxPerDay, 1, 20, settings.maxPerDay)); settings.lossPause = Math.round(num(b.lossPause, 0, 10, settings.lossPause));
         settings.targetDay = num(b.targetDay, 0, 1e7, settings.targetDay); settings.targetWeek = num(b.targetWeek, 0, 1e7, settings.targetWeek); settings.targetMonth = num(b.targetMonth, 0, 1e7, settings.targetMonth);
         if (b.smartSize !== undefined) settings.smartSize = !!b.smartSize;
