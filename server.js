@@ -187,7 +187,7 @@ async function placeTrade(sym, seenEntry, auto) {
       catch (e) { if (!ids.length) throw e; noteErr('Second half not placed: ' + e.message); }
     }
     const g = { id: crypto.randomBytes(6).toString('hex'), sym, dir: p.dir, units: legs.reduce((a, l) => a + l[0], 0), entry: fill ?? p.entry, sl: p.sl, tp1: p.tp1, tp2: legs.length > 1 ? p.tp2 : p.tp1,
-      riskAmt: p.riskAmt, conf: p.conf, tradeIds: ids, openedAt: Date.now(), beMoved: false, closed: false, flags: {}, auto: !!auto, pl: 0 };
+      riskAmt: p.riskAmt, conf: p.conf, strategy: p.strategy || 'trend', score: Math.round(p.score), plannedEntry: p.entry, spread: st.data[sym]?.liveSpread ?? null, riskPct: settings.risk, why: p.why.slice(0, 3), warn: p.warn.slice(0, 3), tradeIds: ids, openedAt: Date.now(), beMoved: false, closed: false, flags: {}, auto: !!auto, pl: 0 };
     st.groups.push(g); save();
     await notify(`${auto ? 'Auto-trade' : 'Trade'} placed: ${p.dir > 0 ? 'BUY' : 'SELL'} ${m.name}`, `${g.units.toLocaleString('en-AU')} ${m.unit} at ${core.fp(g.entry)}. Stop ${core.fp(g.sl, g.entry)}, take profit ${core.fp(g.tp1, g.entry)}${legs.length > 1 ? ' / ' + core.fp(g.tp2, g.entry) : ''}. Most you can lose: about ${core.money(p.riskAmt)}.`, { sym, kind: 'placed', dir: p.dir });
     return g;
@@ -214,7 +214,12 @@ async function manageTrades() {
       }
     }
     if (!alive.length) {
-      let pl = 0; for (const id of g.tradeIds) { try { pl += (await broker.trade(id)).realizedPL; } catch (e) {} }
+      let pl = 0; g.exits = [];
+      for (const id of g.tradeIds) { try { const t = await broker.trade(id); pl += t.realizedPL; g.exits.push({ id, price: t.closePrice, pl: t.realizedPL }); } catch (e) {} }
+      // how it closed: compare each exit with the stop / targets (within a quarter of the stop distance)
+      const near = (a, b) => a != null && b != null && Math.abs(a - b) <= Math.abs(g.entry - g.sl) * .25;
+      g.how = g.flags.closedBy || g.exits.map(x => near(x.price, g.tp2) || near(x.price, g.tp1) ? 'target' : g.beMoved && near(x.price, g.entry) ? 'stop at entry' : near(x.price, g.sl) ? 'stop loss' : 'other').join(' + ');
+      g.R = g.riskAmt ? pl / g.riskAmt : null;
       g.closed = true; g.closedAt = Date.now(); g.pl = pl; save();
       const how = g.flags.closedBy ? ` (${g.flags.closedBy})` : pl > 0 ? '' : ' — the stop loss did its job and kept the loss small';
       await notify(`Trade finished: ${m.name} ${pl >= 0 ? '+' : ''}${core.money(pl)}`, `Your ${g.dir > 0 ? 'BUY' : 'SELL'} is fully closed${how}.`, { sym: g.sym, kind: 'closed', dir: pl >= 0 ? 1 : -1 });
@@ -334,10 +339,10 @@ async function dailySummary() {
 function statementCSV(kind) {
   const now = Date.now(), list = closedIn(kind, kind === 'all' ? null : keyOf[kind](now)).sort((a, b) => a.closedAt - b.closedAt);
   const ccy = st.account ? st.account.currency : 'AUD', q = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
-  const rows = [['Opened', 'Closed', 'Market', 'Side', 'Units', 'Entry', 'Stop', 'Target 1', 'Target 2', 'Opened by', `Result (${ccy})`].map(q).join(',')];
+  const rows = [['Opened', 'Closed', 'Market', 'Side', 'Strategy', 'Confidence', 'Score', 'Units', 'Planned entry', 'Filled at', 'Stop', 'Target 1', 'Target 2', 'Exit price(s)', 'How it closed', 'Risk %', 'Amount risked', 'Result in R', 'Opened by', 'Reasons', 'Warnings', `Result (${ccy})`].map(q).join(',')];
   const px = v => v == null ? '' : (+v).toFixed(v >= 100 ? 2 : v >= 10 ? 3 : 5);
   const fmtT = t => new Date(t).toLocaleString('en-AU', { timeZone: settings.tz, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false });
-  for (const g of list) rows.push([fmtT(g.openedAt), fmtT(g.closedAt), core.meta(g.sym).name, g.dir > 0 ? 'Buy' : 'Sell', g.units, px(g.entry), px(g.sl), px(g.tp1), px(g.tp2), g.auto ? 'Auto-trading' : 'You', (g.pl || 0).toFixed(2)].map(q).join(','));
+  for (const g of list) rows.push([fmtT(g.openedAt), fmtT(g.closedAt), core.meta(g.sym).name, g.dir > 0 ? 'Buy' : 'Sell', g.strategy || '', g.conf || '', g.score ?? '', g.units, px(g.plannedEntry), px(g.entry), px(g.sl), px(g.tp1), px(g.tp2), (g.exits || []).map(x => px(x.price)).join(' / '), g.how || '', g.riskPct ?? '', g.riskAmt != null ? g.riskAmt.toFixed(2) : '', g.R != null ? g.R.toFixed(2) : (g.riskAmt ? (g.pl / g.riskAmt).toFixed(2) : ''), g.auto ? 'Auto-trading' : 'You', (g.why || []).join('; '), (g.warn || []).join('; '), (g.pl || 0).toFixed(2)].map(q).join(','));
   const cash = cashIn(kind, kind === 'all' ? null : keyOf[kind](now));
   if (cash.length) { rows.push('', [q('Deposits and withdrawals (not profit or loss)')].join(',')); for (const c of cash) rows.push([q(fmtT(c.t)), '', q(c.amount >= 0 ? 'Deposit' : 'Withdrawal'), '', '', '', '', '', '', '', c.amount.toFixed(2)].join(',')); }
   const s = stats(list);
