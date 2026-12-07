@@ -82,7 +82,7 @@ function analyze(bars,opt){opt=opt||{};
 }
 
 // a stop must be at least this many broker spreads away, so the buy/sell gap can't eat most of the risk
-const MIN_STOP_SPREADS=8;
+const MIN_STOP_SPREADS=10;
 function backtest(s,scores,bars,opt){
  const minR=opt.minRank||2,spread=opt.spread||0,maxBars=opt.maxBars||96,stopATR=opt.stopATR||1.5,t1=opt.tp1R||1.5,t2=opt.tp2R||3,trades=[],n=s.c.length;let prev=null,first=-1;
  const half1=t1/2,full=t1/2+t2/2;

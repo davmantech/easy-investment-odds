@@ -150,7 +150,7 @@ function EIOCore(env){
   const p={sym,score:sc,grade:g,dir:RANK[g]?dir:0,action:A[0],sub:A[1],cls:A[2],conf,cr,bench,why,warn,flags,price,go:A[2]==='up'||A[2]==='down',ts:now(),strategy:strat};
   if(hist)p.track=`When the app gave ${strat==='rebound'?'rebound ':''}signals on ${m.name} over the last ${Math.round(btU.days)} days, about ${Math.round(btU.winRate*10)} in 10 made money, and overall they ${btU.avgR>=0?'made':'lost'} money (${btU.avgR>=0?'+':''}${btU.avgR.toFixed(2)}R per trade).`;
   const R=st.reduce;if(p.dir&&R)warn.push(R.size<1?'Profit target reached: aiming for smaller profits with half-size trades':'Profit target reached: aiming for smaller, quicker profits');
-  if(p.dir){const spr=d.spread||0,atrRisk=stopATR*L.atr,risk=Math.max(atrRisk,8*spr),tf=R?R.tp:1;if(risk>atrRisk)p.stopWidened=1;Object.assign(p,{entry:price,risk,sl:price-dir*risk,tp1:price+dir*t1*risk*tf,tp2:price+dir*t2*risk*tf,reduced:R||null});
+  if(p.dir){const spr=d.spread||0,atrRisk=stopATR*L.atr,risk=Math.max(atrRisk,10*spr),tf=R?R.tp:1;if(risk>atrRisk)p.stopWidened=1;Object.assign(p,{entry:price,risk,sl:price-dir*risk,tp1:price+dir*t1*risk*tf,tp2:price+dir*t2*risk*tf,reduced:R||null});
    const acct=st.account;p.riskAmt=acct?acct.balance*S().risk/100:null;const usdPer=st.fxUSD;const q=quoteToUSD(sym,price);
    if(p.riskAmt&&S().smartSize&&p.go){ // size by setup quality only, never by distance from a target
     const good=hist&&btU.avgR>=.3,m=cr>=3&&good?1.25:cr>=3?1:cr>=2?.75:.5;p.sizeMult=m;p.riskAmt=Math.min(p.riskAmt*m,acct.balance*.05)}
