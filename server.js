@@ -97,13 +97,28 @@ async function refreshAccount() {
 }
 
 // ---------- market refresh ----------
+// Retry broker calls that fail for temporary reasons (timeouts, 5xx, network blips)
+async function withRetry(fn, tries = 3) {
+  for (let k = 1; ; k++) {
+    try { return await fn(); }
+    catch (e) { const temp = !e.status || e.status >= 500 || e.status === 429; if (!temp || k >= tries) throw e; await new Promise(r => setTimeout(r, 1500 * k)); }
+  }
+}
+// After one full download, fetch only the latest candles and merge them in (much lighter on OANDA)
+function mergeBars(old, recent) {
+  const m = new Map(old.map(b => [b.t, b])); for (const b of recent) m.set(b.t, b);
+  return [...m.values()].sort((a, b) => a.t - b.t).slice(-5000);
+}
 async function refreshMarkets() {
   const list = settings.watch;
   let prices = {}; try { prices = await broker.pricing(list); } catch (e) { noteErr('Prices: ' + e.message); }
   for (const sym of list) {
     const d = st.data[sym] || (st.data[sym] = {});
     try {
-      const bars = await broker.candles(sym, 5000);
+      let bars;
+      if (d.raw && d.raw.length >= 900 && Date.now() - (d.rawFull || 0) < 6 * 36e5) bars = mergeBars(d.raw, await withRetry(() => broker.candles(sym, 60)));
+      else { bars = await withRetry(() => broker.candles(sym, 5000)); d.rawFull = Date.now(); }
+      d.raw = bars;
       if (bars.length < 900) throw new Error('Not enough price history from the broker');
       // Use the real gap only while the market is open (weekend quotes are very wide); otherwise the usual gap seen when open.
       const pr = prices[sym], openNow = st.openBySym ? st.openBySym[sym] !== false : st.marketOpenNow !== false; st.spreadSeen = st.spreadSeen || {};
@@ -112,7 +127,14 @@ async function refreshMarkets() {
       d.spread = st.spreadSeen[sym] || (EIOCore.KNOWN[sym] && EIOCore.KNOWN[sym].spread) || (pr ? pr.spread : 0);
       d.a = E.analyze(bars, { minRank: 2, spread: d.spread || 0 });
       d.pat = core.patterns(d.a); d.err = null; d.ts = Date.now();
-    } catch (e) { d.err = e.message; noteErr(sym + ': ' + e.message); }
+      d.failSince = null;
+    } catch (e) {
+      // keep showing the last good prices; only raise the alarm if it keeps failing
+      d.failSince = d.failSince || Date.now();
+      const name = core.meta(sym).name, why = e.status === 504 || e.status === 503 ? 'OANDA was slow to respond' : e.message;
+      if (!d.a) { d.err = `${name}: ${why}. Retrying…`; }
+      if (!d.a || Date.now() - d.failSince > 10 * 6e4) noteErr(`${name}: ${why} (still retrying)`); else log('temporary', sym, e.message);
+    }
   }
   for (const k of Object.keys(st.data)) if (!list.includes(k)) delete st.data[k];
   core.usdStrength();
