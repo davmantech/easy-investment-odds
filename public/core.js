@@ -29,7 +29,7 @@ const MODES={
 const MODE_KEYS=['risk','dayLimit','maxOpen','alertRank','rebound','maxMarginPct','lossPause','maxPerDay'];
 // Profit-only strategy (practice only): no normal stop loss; take profit at +tp% of the money committed, lock +lock% once reached,
 // close winners at midnight, a far-away disaster stop per trade and a safety net on all of them together
-const PO_DEFAULT={margin:10,tp:20,lock:10,trail:5,slots:4,net:10,disaster:50,closeTimes:['00:00','08:25']};
+const PO_DEFAULT={margin:10,lock:10,trail:5,slots:4,net:10,disaster:50,closeTimes:['00:00','08:25']};
 const poOf=s=>({...PO_DEFAULT,...(s.po||{})});
 const hmLabel=hm=>{const [h,mi]=hm.split(':').map(Number);return h===0&&mi===0?'midnight':`${h%12||12}:${String(mi).padStart(2,'0')} ${h<12?'am':'pm'}`};
 const poTimes=P=>[...P.closeTimes].sort().map(hmLabel).join(' and ');
@@ -169,7 +169,7 @@ function EIOCore(env){
   if(hist)p.track=`When the app gave ${strat==='rebound'?'rebound ':''}signals on ${m.name} over the last ${Math.round(btU.days)} days, about ${Math.round(btU.winRate*10)} in 10 made money, and overall they ${btU.avgR>=0?'made':'lost'} money (${btU.avgR>=0?'+':''}${btU.avgR.toFixed(2)}R per trade).`;
   const R=PO?null:st.reduce;if(p.dir&&R)warn.push(R.size<1?'Profit target reached: aiming for smaller profits with half-size trades':'Profit target reached: aiming for smaller, quicker profits');
   if(p.dir&&PO){const acct=st.account,usdPer=st.fxUSD,q=quoteToUSD(sym,price),lev=leverage(sym),mv=pct=>price*pct/100/lev; // a move of pct% of the committed money
-   Object.assign(p,{mode:'profit',entry:price,sl:price-dir*mv(PO.disaster),tp1:price+dir*mv(PO.tp),tp2:price+dir*mv(PO.tp),lockAt:price+dir*mv(PO.lock),risk:mv(PO.disaster),po:PO});
+   Object.assign(p,{mode:'profit',entry:price,sl:price-dir*mv(PO.disaster),tp1:null,tp2:null,lockAt:price+dir*mv(PO.lock),risk:mv(PO.disaster),po:PO});
    if(acct&&usdPer&&q){const marginPerUnit=price*q/usdPer/lev,u=Math.floor(acct.balance*PO.margin/100/marginPerUnit);p.units=u;p.half=0;p.margin=u*marginPerUnit;p.riskAmt=p.margin*PO.disaster/100}
    if(p.go&&!(p.units>=1)){p.go=false;p.action='Too small to trade';p.sub=`${PO.margin}% of your balance is not enough for 1 unit of ${m.name}.`;p.cls='mute'}}
   else if(p.dir){const spr=d.spread||0,atrRisk=stopATR*L.atr,risk=Math.max(atrRisk,10*spr),tf=R?R.tp:1;if(risk>atrRisk)p.stopWidened=1;Object.assign(p,{entry:price,risk,sl:price-dir*risk,tp1:price+dir*t1*risk*tf,tp2:price+dir*t2*risk*tf,reduced:R||null});
@@ -192,8 +192,7 @@ function EIOCore(env){
   const lines=[];
   if(p.mode==='profit'){const P=p.po,amt=x=>money(p.margin*x/100);
    lines.push(`Open one <b>${side}</b> trade on ${m.name} of <b>${u(p.units)}</b> at about ${L(p.entry)}, committing about <b>${money(p.margin)}</b> (${P.margin}% of your balance).`);
-   lines.push(`<b>Take profit</b> at <b>${L(p.tp1)}</b>: +${P.tp}% of the money committed (about +${amt(P.tp)}).`);
-   lines.push(`Once it has been up +${P.lock}% (price ${L(p.lockAt)}), <b>lock that profit</b>: if it falls back to +${P.lock}% (about +${amt(P.lock)}), close it. If it keeps rising, the lock <b>trails ${P.trail}% behind the best profit</b>.`);
+   lines.push(`Once it has been up +${P.lock}% (price ${L(p.lockAt)}), <b>lock that profit</b>: if it falls back to +${P.lock}% (about +${amt(P.lock)}), close it. If it keeps rising, the lock <b>trails ${P.trail}% behind the best profit</b>, with no fixed take-profit, so a strong move can keep paying.`);
    lines.push(`At <b>${poTimes(P)}</b> (your time), close it if it's in profit. If it's losing, keep it open; there is <b>no normal stop loss</b>.`);
    lines.push(`<span class="mute">Disaster stop far away at ${L(p.sl)} (−${P.disaster}% of the money committed, about −${amt(P.disaster)}). If all Profit-only trades together are down ${P.net}% of your balance, they are all closed and the strategy rests until midnight.</span>`);
    return lines}

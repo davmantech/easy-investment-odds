@@ -198,9 +198,9 @@ async function placeTrade(sym, seenEntry, auto) {
     }
     if (PO) st.po.permits--;
     const g = { id: crypto.randomBytes(6).toString('hex'), sym, dir: p.dir, ...(PO ? { mode: 'profit', margin: p.margin, po: PO, lockAt: p.lockAt, locked: false, peak: 0 } : {}), units: legs.reduce((a, l) => a + l[0], 0), entry: fill ?? p.entry, sl: p.sl, tp1: p.tp1, tp2: legs.length > 1 ? p.tp2 : p.tp1,
-      riskAmt: p.riskAmt, conf: p.conf, strategy: p.strategy || 'trend', score: Math.round(p.score), plannedEntry: p.entry, spread: st.data[sym]?.liveSpread ?? null, riskPct: settings.risk, why: p.why.slice(0, 3), warn: p.warn.slice(0, 3), tradeIds: ids, openedAt: Date.now(), beMoved: false, closed: false, flags: {}, auto: !!auto, pl: 0 };
+      riskAmt: p.riskAmt, conf: p.conf, strategy: p.strategy || 'trend', score: Math.round(p.score), plannedEntry: p.entry, spread: st.data[sym]?.liveSpread ?? null, riskPct: PO ? PO.margin * PO.disaster / 100 : settings.risk, why: p.why.slice(0, 3), warn: p.warn.slice(0, 3), tradeIds: ids, openedAt: Date.now(), beMoved: false, closed: false, flags: {}, auto: !!auto, pl: 0 };
     st.groups.push(g); save();
-    if (PO) await notify(`${auto ? 'Auto-trade' : 'Trade'} placed (profit-only): ${p.dir > 0 ? 'BUY' : 'SELL'} ${m.name}`, `${g.units.toLocaleString('en-AU')} ${m.unit} at ${core.fp(g.entry)}, committing about ${core.money(p.margin)}. Take profit ${core.fp(g.tp1, g.entry)} (+${PO.tp}%). Profit lock at +${PO.lock}%. No normal stop; disaster stop ${core.fp(g.sl, g.entry)}.`, { sym, kind: 'placed', dir: p.dir });
+    if (PO) await notify(`${auto ? 'Auto-trade' : 'Trade'} placed (profit-only): ${p.dir > 0 ? 'BUY' : 'SELL'} ${m.name}`, `${g.units.toLocaleString('en-AU')} ${m.unit} at ${core.fp(g.entry)}, committing about ${core.money(p.margin)}. Profit lock at +${PO.lock}%, then trailing ${PO.trail}% behind the best profit (no fixed take-profit). No normal stop; disaster stop ${core.fp(g.sl, g.entry)}.`, { sym, kind: 'placed', dir: p.dir });
     else await notify(`${auto ? 'Auto-trade' : 'Trade'} placed: ${p.dir > 0 ? 'BUY' : 'SELL'} ${m.name}`, `${g.units.toLocaleString('en-AU')} ${m.unit} at ${core.fp(g.entry)}. Stop ${core.fp(g.sl, g.entry)}, take profit ${core.fp(g.tp1, g.entry)}${legs.length > 1 ? ' / ' + core.fp(g.tp2, g.entry) : ''}. Most you can lose: about ${core.money(p.riskAmt)}.`, { sym, kind: 'placed', dir: p.dir });
     return g;
   } finally { tradeLock = false; }
@@ -230,7 +230,7 @@ async function manageTrades() {
       if (want != null && (!g.locked || want >= (g.lockPct || 0) + .5)) {
         const lev = core.leverage(g.sym), lockPx = g.entry + g.dir * g.entry * want / 100 / lev, first = !g.locked;
         try { for (const id of alive) await broker.setStop(id, g.sym, lockPx); g.locked = true; g.lockPct = want; g.lockAt = lockPx; save();
-          if (first) await notify(`Profit locked: ${m.name}`, `It reached +${g.po.lock}% of the money committed. If it falls back there (${core.fp(lockPx, g.entry)}), it closes with about +${core.money(lockAmt)}. If it keeps rising, the lock follows ${trail}% behind the best profit, up to the +${g.po.tp}% target.`, { sym: g.sym, kind: 'tp1', dir: g.dir }); }
+          if (first) await notify(`Profit locked: ${m.name}`, `It reached +${g.po.lock}% of the money committed. If it falls back there (${core.fp(lockPx, g.entry)}), it closes with about +${core.money(lockAmt)}. If it keeps rising, the lock follows ${trail}% behind the best profit, with no fixed take-profit.`, { sym: g.sym, kind: 'tp1', dir: g.dir }); }
         catch (e) { // the price may already be back below the new lock level: close now while still in profit; otherwise try again next check
           if (upl > 0 && upl <= g.margin * want / 100) await closeGroup(g, `profit lock: fell back to +${want}%`); else noteErr('Profit lock: ' + e.message); }
       }
@@ -249,8 +249,8 @@ async function manageTrades() {
       for (const id of g.tradeIds) { try { const t = await broker.trade(id); pl += t.realizedPL; g.exits.push({ id, price: t.closePrice, pl: t.realizedPL }); } catch (e) {} }
       // how it closed: compare each exit with the stop / targets (within a quarter of the stop distance)
       const near = (a, b) => a != null && b != null && Math.abs(a - b) <= Math.abs(g.entry - g.sl) * .25;
-      if (g.mode === 'profit') { const tol = Math.abs(g.tp1 - g.entry) * .12;
-        g.how = g.flags.closedBy || g.exits.map(x => Math.abs(x.price - g.tp1) <= tol ? `take profit (+${g.po.tp}%)` : g.locked && Math.abs(x.price - g.lockAt) <= tol ? `profit lock (+${g.lockPct ?? g.po.lock}%)` : Math.abs(x.price - g.sl) <= tol ? `disaster stop (−${g.po.disaster}%)` : 'other').join(' + '); }
+      if (g.mode === 'profit') { const tol = Math.abs(g.entry * g.po.lock / 100 / core.leverage(g.sym)) * .25;
+        g.how = g.flags.closedBy || g.exits.map(x => g.locked && Math.abs(x.price - g.lockAt) <= tol ? `profit lock (+${g.lockPct ?? g.po.lock}%)` : Math.abs(x.price - g.sl) <= tol ? `disaster stop (−${g.po.disaster}%)` : 'other').join(' + '); }
       else g.how = g.flags.closedBy || g.exits.map(x => near(x.price, g.tp2) || near(x.price, g.tp1) ? 'target' : g.beMoved && near(x.price, g.entry) ? 'stop at entry' : near(x.price, g.sl) ? 'stop loss' : 'other').join(' + ');
       g.R = g.riskAmt ? pl / g.riskAmt : null;
       g.closed = true; g.closedAt = Date.now(); g.pl = pl;
