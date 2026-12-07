@@ -199,6 +199,8 @@ async function closeGroup(g, why) {
 }
 async function manageTrades() {
   const open = await broker.openTrades(); const openIds = new Set(open.map(t => t.id));
+  // trades in the OANDA account that the app did not open (e.g. placed in the OANDA app): shown, never managed
+  const mine = new Set(st.groups.flatMap(g => g.tradeIds)); st.others = open.filter(t => !mine.has(t.id));
   for (const g of core.groups()) {
     const m = core.meta(g.sym), alive = g.tradeIds.filter(id => openIds.has(id));
     g.live = open.filter(t => g.tradeIds.includes(t.id)).map(t => ({ id: t.id, units: t.units, upl: t.upl, sl: t.sl, tp: t.tp, margin: t.margin }));
@@ -422,6 +424,7 @@ function stateJSON() {
   const mOpen = (MOCK && !process.env.MOCK_CLOSED) || core.marketOpen(), nOpen = mOpen ? null : Math.min(...settings.watch.map(s => core.nextOpen(null, s)));
   const marketInfo = { open: mOpen, nextOpen: nOpen, nextOpenLabel: nOpen ? core.openLabel(nOpen) : null, weekend: !mOpen && core.isWeekendClose() };
   return { marketInfo, sweep, plan: targetPlan(), perf: performance(), auto, mock: MOCK, live: LIVE, news: !!process.env.ANTHROPIC_API_KEY, push: !!webpush, settings, account: acct, marketOpen: (MOCK && !process.env.MOCK_CLOSED) || core.marketOpen(), sessions: core.sessions(), lastUpdate: st.lastUpdate,
+    others: (st.others || []).map(t => ({ ...t, name: core.meta(t.sym).name, unit: core.meta(t.sym).unit })), brokerOpen: (st.others || []).length + core.groups().reduce((a, g) => a + (g.live ? g.live.length : g.tradeIds.length), 0),
     markets, groups: core.groups().map(tradeView), history: st.groups.filter(g => g.closed).slice(-20).reverse(), alerts: st.alerts.slice(0, 50), errors: st.errors.slice(0, 5), known: Object.keys(EIOCore.KNOWN).map(k => ({ sym: k, name: EIOCore.KNOWN[k].name })) };
 }
 
@@ -486,6 +489,7 @@ const server = http.createServer(async (req, res) => {
         save(); tick(true); return send(res, 200, { ok: true, settings });
       }
       if (p === '/api/mock-sweep' && MOCK) { st.sweep = null; if (b.fakePL) st.groups.push({ id: 'fake', sym: 'XAU_USD', dir: 1, closed: true, closedAt: Date.now(), openedAt: Date.now(), pl: +b.fakePL, flags: {}, tradeIds: [] }); const g = st.groups.filter(x => x.closed); for (const x of g) x.closedAt -= 7 * 864e5; await payYourself(Date.now()); return send(res, 200, { ok: true, sweep: st.sweep }); }
+      if (p === '/api/mock-outside' && MOCK) { await broker.marketOrder('XAU_USD', 3, null, null); await tick(); return send(res, 200, { ok: true }); }
       if (p === '/api/mock-transfer' && MOCK) { broker.mockTransfer(+b.amount || 0); await tick(); return send(res, 200, { ok: true }); }
       if (p === '/api/push/subscribe') { if (b.sub && b.sub.endpoint && !st.subs.some(s => s.endpoint === b.sub.endpoint)) { st.subs.push(b.sub); save(); } await notify('Alerts are on', 'You will get a notification here for strong setups and for anything that happens to your trades.', { kind: 'info' }); return send(res, 200, { ok: true }); }
       return send(res, 404, { error: 'Not found' });
