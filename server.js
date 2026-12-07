@@ -201,7 +201,7 @@ async function manageTrades() {
   const open = await broker.openTrades(); const openIds = new Set(open.map(t => t.id));
   for (const g of core.groups()) {
     const m = core.meta(g.sym), alive = g.tradeIds.filter(id => openIds.has(id));
-    g.live = open.filter(t => g.tradeIds.includes(t.id)).map(t => ({ id: t.id, units: t.units, upl: t.upl, sl: t.sl, tp: t.tp }));
+    g.live = open.filter(t => g.tradeIds.includes(t.id)).map(t => ({ id: t.id, units: t.units, upl: t.upl, sl: t.sl, tp: t.tp, margin: t.margin }));
     // first half finished while the second is still running
     if (g.tradeIds.length === 2 && alive.length === 1 && alive[0] === g.tradeIds[1] && !g.beMoved) {
       const first = await broker.trade(g.tradeIds[0]);
@@ -393,6 +393,16 @@ function chartFor(sym) {
   if (settings.rebound && a.reb) out.marks.push(...a.reb.bt.trades.filter(t => t.t >= t0).map(t => [t.t, t.dir, +t.R.toFixed(2), 'rebound']));
   return out;
 }
+// What each open trade commits: volume, margin held by the broker, full market value, money still at risk
+function tradeView(g) {
+  const m = core.meta(g.sym), live = g.live && g.live.length ? g.live : null, units = live ? live.reduce((a, t) => a + Math.abs(t.units), 0) : g.units;
+  const d = st.data[g.sym], price = (st.live && st.live[g.sym] && st.live[g.sym].mid) || (d && d.a ? d.a.s.c[d.a.n - 1] : g.entry);
+  const q = core.quoteToUSD(g.sym, price), usdPer = st.fxUSD || null;
+  const value = q && usdPer ? units * price * q / usdPer : null;
+  const margin = live && live.some(t => t.margin != null) ? live.reduce((a, t) => a + (t.margin || 0), 0) : null;
+  let atRisk = 0; if (q && usdPer) for (const t of (live || [{ units: g.dir * units, sl: g.beMoved ? g.entry : g.sl }])) { const sl = t.sl ?? g.sl; atRisk += Math.max(0, g.dir * (g.entry - sl)) * Math.abs(t.units) * (core.quoteToUSD(g.sym, sl) || q) / usdPer; }
+  return { ...g, volume: { units, lots: m.lot ? units / m.lot : null, unit: m.unit }, value, margin, atRisk, price };
+}
 function stateJSON() {
   const markets = settings.watch.map(sym => {
     const d = st.data[sym] || {}, m = core.meta(sym), a = d.a, p = d.plan;
@@ -412,7 +422,7 @@ function stateJSON() {
   const mOpen = (MOCK && !process.env.MOCK_CLOSED) || core.marketOpen(), nOpen = mOpen ? null : Math.min(...settings.watch.map(s => core.nextOpen(null, s)));
   const marketInfo = { open: mOpen, nextOpen: nOpen, nextOpenLabel: nOpen ? core.openLabel(nOpen) : null, weekend: !mOpen && core.isWeekendClose() };
   return { marketInfo, sweep, plan: targetPlan(), perf: performance(), auto, mock: MOCK, live: LIVE, news: !!process.env.ANTHROPIC_API_KEY, push: !!webpush, settings, account: acct, marketOpen: (MOCK && !process.env.MOCK_CLOSED) || core.marketOpen(), sessions: core.sessions(), lastUpdate: st.lastUpdate,
-    markets, groups: core.groups(), history: st.groups.filter(g => g.closed).slice(-20).reverse(), alerts: st.alerts.slice(0, 50), errors: st.errors.slice(0, 5), known: Object.keys(EIOCore.KNOWN).map(k => ({ sym: k, name: EIOCore.KNOWN[k].name })) };
+    markets, groups: core.groups().map(tradeView), history: st.groups.filter(g => g.closed).slice(-20).reverse(), alerts: st.alerts.slice(0, 50), errors: st.errors.slice(0, 5), known: Object.keys(EIOCore.KNOWN).map(k => ({ sym: k, name: EIOCore.KNOWN[k].name })) };
 }
 
 // ---------- http ----------

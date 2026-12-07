@@ -89,8 +89,9 @@ header{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;justify-cont
 .hero .go{background:var(--ink);color:var(--bg);border-color:var(--ink)}.hero h2{font-size:clamp(20px,2.6vw,28px)}.hero p{margin:2px 0 0;font-size:14px;opacity:.8}
 .hero .go button{background:var(--bg);color:var(--ink);border-color:var(--bg)}
 .trades{display:grid;gap:10px}
-.tr{display:grid;grid-template-columns:minmax(0,1.6fr) repeat(3,minmax(0,1fr)) auto;gap:10px;align-items:center;padding:12px 14px;border-radius:12px;background:var(--bg)}
+.tr{display:grid;grid-template-columns:minmax(0,1.5fr) repeat(6,minmax(0,1fr)) auto;gap:10px;align-items:center;padding:12px 14px;border-radius:12px;background:var(--bg)}
 .tr b{font-family:"Inter Tight",Inter,sans-serif;font-size:17px}.tr .k{display:block;font-size:12px;color:var(--mute)}
+@media(max-width:1000px){.tr{grid-template-columns:1fr 1fr 1fr}.tr>:first-child,.tr>button{grid-column:1/-1}}
 @media(max-width:700px){.tr{grid-template-columns:1fr 1fr}.tr>:first-child{grid-column:1/-1}.tr>button{grid-column:1/-1}}
 </style>
 <div class="wrap">
@@ -297,7 +298,7 @@ function renderTop(){const a=D.account;
  $('#envPill').className='pill '+(D.mock?'sim':D.live?'live':'prac');$('#envPill').textContent=D.mock?'Simulator (fake money)':D.live?'LIVE ACCOUNT — real money':'Practice account (no real money)';
  $('#dot').className='dot'+(D.marketOpen||D.mock?' on':'');const MI=D.marketInfo||{},nOpen=D.markets.filter(m=>m.open).length;$('#feed').textContent=D.mock?'Watching markets 24/7':!D.marketOpen?`Markets closed · opens ${MI.nextOpenLabel||''}`:nOpen<D.markets.length?`${nOpen} of ${D.markets.length} markets open`:'All markets open · watching 24/7';
  const s=D.marketOpen||D.mock?D.sessions:[];$('#sess').hidden=!(D.marketOpen||D.mock);$('#sess').textContent=s.length?(s.includes('London')&&s.includes('New York')?'Busiest time: London + New York':'Open: '+s.join(', ')):'Quiet hours';
- $('#riskbar').innerHTML=a?[[money(a.balance),'Account balance'],[`<span class="${D.settings.risk>2?'warn':''}">${money(a.balance*D.settings.risk/100)}</span>`,`Risk per trade (${D.settings.risk}%)${D.settings.risk>2?' · high':''}`],[`<span class="${a.dayPL<0?'down':a.dayPL>0?'up':''}">${money(a.dayPL)}</span>`,'Profit / loss today'],[money(Math.max(0,a.limitLeft)),`Left before daily stop (${D.settings.dayLimit}%)`],[`${D.groups.length} / ${D.settings.maxOpen}`,'Open trades']].map(([b,s])=>`<div><b class="num">${b}</b><span>${s}</span></div>`).join(''):'<div><span>Connecting to your broker…</span></div>';
+ $('#riskbar').innerHTML=a?[[money(a.balance),'Account balance'],[`<span class="${D.settings.risk>2?'warn':''}">${money(a.balance*D.settings.risk/100)}</span>`,`Risk per trade (${D.settings.risk}%)${D.settings.risk>2?' · high':''}`],[`<span class="${a.dayPL<0?'down':a.dayPL>0?'up':''}">${money(a.dayPL)}</span>`,'Profit / loss today'],[money(Math.max(0,a.limitLeft)),`Left before daily stop (${D.settings.dayLimit}%)`],[`${D.groups.length} / ${D.settings.maxOpen}`,'Open trades'],[money(a.marginUsed||0),'Committed to open trades']].map(([b,s])=>`<div><b class="num">${b}</b><span>${s}</span></div>`).join(''):'<div><span>Connecting to your broker…</span></div>';
  $('#lockBanner').hidden=!(a&&a.locked);$('#lockBanner').textContent='Daily loss limit reached. The app has stopped opening trades until tomorrow — that rule protects your account.';
  const er=D.errors&&D.errors[0];$('#errBanner').hidden=!(er&&Date.now()-er.t<10*6e4);if(er)$('#errBanner').textContent='Problem: '+er.msg;
  if(!D.push)$('#bPush').hidden=true}
@@ -312,7 +313,11 @@ function renderHero(){if(!D.marketOpen&&!D.mock&&!(D.account&&D.account.locked))
  const b=c[0];h.innerHTML=`<div class="go"><div><p>Best opportunity right now</p><h2>${b.plan.dir>0?'BUY':'SELL'} ${esc(b.name)} · ${esc(b.plan.conf)} confidence</h2>${c.length>1?`<p>${c.length-1} more good setup${c.length>2?'s':''} below</p>`:''}</div><button data-go="${esc(b.sym)}">Show me</button></div>`}
 function renderTrades(){const g=D.groups;$('#tradesCard').hidden=!g.length;if(!g.length)return;
  $('#trades').innerHTML=g.map(x=>{const m=mk(x.sym)||{name:x.sym,unit:'units'},upl=(x.live||[]).reduce((a,t)=>a+t.upl,0),left=(x.live&&x.live.length)?x.live.reduce((a,t)=>a+Math.abs(t.units),0):x.units;
-  return `<div class="tr"><div><b class="${x.dir>0?'up':'down'}">${x.dir>0?'BUY':'SELL'} ${esc(m.name)}</b><span class="k">${left.toLocaleString('en-AU')} ${esc(m.unit)} · opened ${esc(tloc(x.openedAt))}${x.auto?' · by auto-trading':''}</span></div>
+  const v=x.volume||{units:left,unit:m.unit};
+  return `<div class="tr"><div><b class="${x.dir>0?'up':'down'}">${x.dir>0?'BUY':'SELL'} ${esc(m.name)}</b><span class="k">Opened ${esc(tloc(x.openedAt))}${x.auto?' · by auto-trading':''} · entry ${fp(x.entry)}</span></div>
+  <div><span class="k">Volume</span><span class="num">${Math.round(v.units).toLocaleString('en-AU')} ${esc(v.unit)}${v.lots!=null?`<br><span class="mute small">${v.lots.toLocaleString('en-AU',{maximumFractionDigits:2})} lots</span>`:''}</span></div>
+  <div><span class="k">Committed (margin)</span><span class="num">${x.margin!=null?money(x.margin):'–'}${x.value!=null?`<br><span class="mute small">value ${money(x.value)}</span>`:''}</span></div>
+  <div><span class="k">At risk to stop</span><span class="num">${x.beMoved||x.atRisk<1?'<b class="up">Nothing ✓</b>':money(x.atRisk)}</span></div>
   <div><span class="k">Profit / loss now</span><b class="num ${upl>=0?'up':'down'}">${upl>=0?'+':''}${money(upl)}</b></div>
   <div><span class="k">Stop</span><span class="num">${x.beMoved?'<b class="up">At entry ✓</b>':fp(x.sl,x.entry)}</span></div>
   <div><span class="k">Target${x.tp1!==x.tp2?'s':''}</span><span class="num">${fp(x.tp1,x.entry)}${x.tp1!==x.tp2?' / '+fp(x.tp2,x.entry):''}</span></div>

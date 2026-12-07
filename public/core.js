@@ -8,19 +8,19 @@ const {grade,RANK,bucketStats}=E;
 // OANDA instrument names. unit = what 1 unit means at OANDA.
 // spread = rough typical OANDA buy/sell gap in price units (an estimate, used only until the app has seen real open-market spreads)
 const KNOWN={
- 'XAU_USD':{name:'Gold',unit:'oz',base:2650,vol:.0012,spread:.4},
- 'XAG_USD':{name:'Silver',unit:'oz',base:31,vol:.002,spread:.03},
- 'WTICO_USD':{name:'WTI crude oil',unit:'barrels',base:70,vol:.0018,oil:true,spread:.03},
- 'BCO_USD':{name:'Brent crude oil',unit:'barrels',base:74,vol:.0018,oil:true,spread:.03},
- 'XCU_USD':{name:'Copper',unit:'lb',base:4.2,vol:.0015,spread:.003},
- 'XPT_USD':{name:'Platinum',unit:'oz',base:950,vol:.0016,spread:2},
- 'EUR_USD':{name:'Euro / US dollar',unit:'euros',base:1.08,vol:.0004,fx:1,spread:.00014},
- 'GBP_USD':{name:'Pound / US dollar',unit:'pounds',base:1.27,vol:.00045,fx:1,spread:.0002},
- 'USD_JPY':{name:'US dollar / Yen',unit:'US dollars',base:150,vol:.00045,fx:1,spread:.016},
- 'AUD_USD':{name:'Aussie dollar / US dollar',unit:'Aussie dollars',base:.65,vol:.0005,fx:1,spread:.00016},
- 'USD_CHF':{name:'US dollar / Swiss franc',unit:'US dollars',base:.88,vol:.0004,fx:1,spread:.0002},
- 'USD_CAD':{name:'US dollar / Canadian dollar',unit:'US dollars',base:1.37,vol:.00035,fx:1,spread:.0002},
- 'NZD_USD':{name:'Kiwi dollar / US dollar',unit:'Kiwi dollars',base:.59,vol:.0005,fx:1,spread:.0002}};
+ 'XAU_USD':{name:'Gold',unit:'oz',lot:100,base:2650,vol:.0012,spread:.4},
+ 'XAG_USD':{name:'Silver',unit:'oz',lot:5000,base:31,vol:.002,spread:.03},
+ 'WTICO_USD':{name:'WTI crude oil',unit:'barrels',lot:1000,base:70,vol:.0018,oil:true,spread:.03},
+ 'BCO_USD':{name:'Brent crude oil',unit:'barrels',lot:1000,base:74,vol:.0018,oil:true,spread:.03},
+ 'XCU_USD':{name:'Copper',unit:'lb',lot:25000,base:4.2,vol:.0015,spread:.003},
+ 'XPT_USD':{name:'Platinum',unit:'oz',lot:50,base:950,vol:.0016,spread:2},
+ 'EUR_USD':{name:'Euro / US dollar',unit:'euros',lot:100000,base:1.08,vol:.0004,fx:1,spread:.00014},
+ 'GBP_USD':{name:'Pound / US dollar',unit:'pounds',lot:100000,base:1.27,vol:.00045,fx:1,spread:.0002},
+ 'USD_JPY':{name:'US dollar / Yen',unit:'US dollars',lot:100000,base:150,vol:.00045,fx:1,spread:.016},
+ 'AUD_USD':{name:'Aussie dollar / US dollar',unit:'Aussie dollars',lot:100000,base:.65,vol:.0005,fx:1,spread:.00016},
+ 'USD_CHF':{name:'US dollar / Swiss franc',unit:'US dollars',lot:100000,base:.88,vol:.0004,fx:1,spread:.0002},
+ 'USD_CAD':{name:'US dollar / Canadian dollar',unit:'US dollars',lot:100000,base:1.37,vol:.00035,fx:1,spread:.0002},
+ 'NZD_USD':{name:'Kiwi dollar / US dollar',unit:'Kiwi dollars',lot:100000,base:.59,vol:.0005,fx:1,spread:.0002}};
 const DEFAULT_SETTINGS={tz:'Australia/Adelaide',risk:1,dayLimit:3,maxOpen:2,alertRank:2,autoTrade:false,confirm:true,
  maxPerDay:4,lossPause:2,goodSessions:true,summaryHour:7,
  targetDay:0,targetWeek:0,targetMonth:0,afterTarget:'stop',smartSize:true,rebound:false,sweepOn:true,sweepPct:50,weeklyReport:true,monthlyReport:true,
