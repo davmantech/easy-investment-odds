@@ -27,8 +27,14 @@ const MODES={
  medium:{label:'Medium risk',risk:1,dayLimit:3,maxOpen:2,alertRank:2,rebound:false,maxMarginPct:20,lossPause:2,maxPerDay:4},
  high:{label:'High risk',risk:2,dayLimit:5,maxOpen:3,alertRank:2,rebound:true,maxMarginPct:30,lossPause:3,maxPerDay:6}};
 const MODE_KEYS=['risk','dayLimit','maxOpen','alertRank','rebound','maxMarginPct','lossPause','maxPerDay'];
-const modeOf=s=>Object.keys(MODES).find(k=>MODE_KEYS.every(f=>MODES[k][f]===s[f]))||'custom';
-const DEFAULT_SETTINGS={tz:'Australia/Adelaide',risk:1,dayLimit:3,maxOpen:2,alertRank:2,autoTrade:false,confirm:true,
+// Profit-only strategy (practice only): no normal stop loss; take profit at +tp% of the money committed, lock +lock% once reached,
+// close winners at midnight, a far-away disaster stop per trade and a safety net on all of them together
+const PO_DEFAULT={margin:10,tp:20,lock:10,slots:4,net:10,disaster:50,closeTimes:['00:00','08:25']};
+const poOf=s=>({...PO_DEFAULT,...(s.po||{})});
+const hmLabel=hm=>{const [h,mi]=hm.split(':').map(Number);return h===0&&mi===0?'midnight':`${h%12||12}:${String(mi).padStart(2,'0')} ${h<12?'am':'pm'}`};
+const poTimes=P=>[...P.closeTimes].sort().map(hmLabel).join(' and ');
+const modeOf=s=>s.strategy==='profit'?'profit':Object.keys(MODES).find(k=>MODE_KEYS.every(f=>MODES[k][f]===s[f]))||'custom';
+const DEFAULT_SETTINGS={strategy:'normal',tz:'Australia/Adelaide',risk:1,dayLimit:3,maxOpen:2,alertRank:2,autoTrade:false,confirm:true,
  maxPerDay:4,lossPause:2,goodSessions:true,summaryHour:7,
  targetDay:0,targetWeek:0,targetMonth:0,afterTarget:'stop',smartSize:true,rebound:false,maxMarginPct:20,sweepOn:true,sweepPct:50,weeklyReport:true,monthlyReport:true,
  watch:['XAU_USD','WTICO_USD','BCO_USD','EUR_USD','GBP_USD','USD_JPY','AUD_USD']};
@@ -105,7 +111,8 @@ function EIOCore(env){
  const todayPL=()=>st.account&&st.account.dayStart!=null?st.account.balance-st.account.dayStart-(st.account.cashToday||0):0; // deposits/withdrawals are not profit or loss
  // losses on trades still open (including ones opened outside the app) count towards the daily limit; open profits don't, because they can vanish
  const openLoss=()=>st.account?Math.min(0,+st.account.unrealized||0):0;
- const dayRoom=()=>st.account?st.account.balance*S().dayLimit/100+todayPL()+openLoss():0;
+ const isPO=()=>S().strategy==='profit';
+ const dayRoom=()=>st.account?st.account.balance*(isPO()?poOf(S()).net:S().dayLimit)/100+todayPL()+openLoss():0;
  const locked=()=>!!st.account&&dayRoom()<=0;
 
  /* ---------- the decision ---------- */
@@ -143,7 +150,7 @@ function EIOCore(env){
   const g=grade(sc),dir=Math.sign(sc);
   const hist=btU.n>=15;let cr=0,bench=false;
   if(RANK[g]){cr=RANK[g];if(hist&&btU.avgR>=.3)cr++;if(newsC)cr--;if(warn.length>=2)cr--;if(hist&&btU.avgR<0){bench=true;cr=0}}
-  cr=Math.max(0,Math.min(3,cr));const conf=['','Low','Medium','High'][cr],nOpen=groups().length,mine=groups().find(x=>x.sym===sym);
+  cr=Math.max(0,Math.min(3,cr));const PO=isPO()?poOf(S()):null,poOpen=groups().filter(x=>x.mode==='profit').length,poPermits=st.po?st.po.permits:(PO?PO.slots:0);const conf=['','Low','Medium','High'][cr],nOpen=groups().length,mine=groups().find(x=>x.sym===sym);
   let A;
   if(symClosed){const wk=isWeekendClose();A=['Market closed',`${wk?"Showing Friday's close":'Daily break'}. ${m.name} reopens ${openLabel(nextOpen(null,sym))} (your time) and the app starts watching it again then.`,'mute']}
   else if(locked())A=['Stop for today','You have reached your daily loss limit. Stopping now protects your account.','mute'];
@@ -152,12 +159,19 @@ function EIOCore(env){
   else if(!RANK[g])A=['Wait','Nothing worth trading here right now. Most hours have no good trade, and waiting is part of the plan.','mute'];
   else if(flags.length)A=['Wait: big news coming','Prices can jump wildly around major news. The app will look again afterwards.','warn'];
   else if(cr<(S().alertRank||2))A=['Weak signal: better to skip',S().alertRank===3&&cr===2?'Medium confidence only, and your setting is high confidence only.':'The signals only partly agree. Not worth the risk.','mute'];
-  else if(nOpen>=S().maxOpen)A=[`Good ${dir>0?'buy':'sell'}, but you already have ${nOpen} trades open`,'The app keeps your total risk small by limiting open trades.','warn'];
-  else A=[`${dir>0?'BUY':'SELL'} now${strat==='rebound'?' (rebound)':''}`,`${conf} confidence${strat==='rebound'?' · a bounce inside a sideways range':''}`,dir>0?'up':'down'];
+  else if(PO&&st.po&&st.po.pausedUntil>now())A=['Profit-only paused for today',`The safety net closed all Profit-only trades after they lost ${PO.net}% of the balance together. It starts again ${tloc(st.po.pausedUntil)}.`,'mute'];
+  else if(PO&&poOpen>=PO.slots)A=[`Good ${dir>0?'buy':'sell'}, but all ${PO.slots} positions are running`,'Profit-only mode runs at most '+PO.slots+' positions at a time.','warn'];
+  else if(PO&&poPermits<=0)A=[`Good ${dir>0?'buy':'sell'}: waiting for a profit first`,`In Profit-only mode a new position only opens after another closes in profit, or after the profit-close times (${poTimes(PO)}).`,'warn'];
+  else if(!PO&&nOpen>=S().maxOpen)A=[`Good ${dir>0?'buy':'sell'}, but you already have ${nOpen} trades open`,'The app keeps your total risk small by limiting open trades.','warn'];
+  else A=[`${dir>0?'BUY':'SELL'} now${PO?' (profit-only)':strat==='rebound'?' (rebound)':''}`,`${conf} confidence${strat==='rebound'?' · a bounce inside a sideways range':''}`,dir>0?'up':'down'];
   const p={sym,score:sc,grade:g,dir:RANK[g]?dir:0,action:A[0],sub:A[1],cls:A[2],conf,cr,bench,why,warn,flags,price,go:A[2]==='up'||A[2]==='down',ts:now(),strategy:strat};
   if(hist)p.track=`When the app gave ${strat==='rebound'?'rebound ':''}signals on ${m.name} over the last ${Math.round(btU.days)} days, about ${Math.round(btU.winRate*10)} in 10 made money, and overall they ${btU.avgR>=0?'made':'lost'} money (${btU.avgR>=0?'+':''}${btU.avgR.toFixed(2)}R per trade).`;
-  const R=st.reduce;if(p.dir&&R)warn.push(R.size<1?'Profit target reached: aiming for smaller profits with half-size trades':'Profit target reached: aiming for smaller, quicker profits');
-  if(p.dir){const spr=d.spread||0,atrRisk=stopATR*L.atr,risk=Math.max(atrRisk,10*spr),tf=R?R.tp:1;if(risk>atrRisk)p.stopWidened=1;Object.assign(p,{entry:price,risk,sl:price-dir*risk,tp1:price+dir*t1*risk*tf,tp2:price+dir*t2*risk*tf,reduced:R||null});
+  const R=PO?null:st.reduce;if(p.dir&&R)warn.push(R.size<1?'Profit target reached: aiming for smaller profits with half-size trades':'Profit target reached: aiming for smaller, quicker profits');
+  if(p.dir&&PO){const acct=st.account,usdPer=st.fxUSD,q=quoteToUSD(sym,price),lev=leverage(sym),mv=pct=>price*pct/100/lev; // a move of pct% of the committed money
+   Object.assign(p,{mode:'profit',entry:price,sl:price-dir*mv(PO.disaster),tp1:price+dir*mv(PO.tp),tp2:price+dir*mv(PO.tp),lockAt:price+dir*mv(PO.lock),risk:mv(PO.disaster),po:PO});
+   if(acct&&usdPer&&q){const marginPerUnit=price*q/usdPer/lev,u=Math.floor(acct.balance*PO.margin/100/marginPerUnit);p.units=u;p.half=0;p.margin=u*marginPerUnit;p.riskAmt=p.margin*PO.disaster/100}
+   if(p.go&&!(p.units>=1)){p.go=false;p.action='Too small to trade';p.sub=`${PO.margin}% of your balance is not enough for 1 unit of ${m.name}.`;p.cls='mute'}}
+  else if(p.dir){const spr=d.spread||0,atrRisk=stopATR*L.atr,risk=Math.max(atrRisk,10*spr),tf=R?R.tp:1;if(risk>atrRisk)p.stopWidened=1;Object.assign(p,{entry:price,risk,sl:price-dir*risk,tp1:price+dir*t1*risk*tf,tp2:price+dir*t2*risk*tf,reduced:R||null});
    const acct=st.account;p.riskAmt=acct?acct.balance*S().risk/100:null;const usdPer=st.fxUSD;const q=quoteToUSD(sym,price);
    if(p.riskAmt&&S().smartSize&&p.go){ // size by setup quality only, never by distance from a target
     const good=hist&&btU.avgR>=.3,m=cr>=3&&good?1.25:cr>=3?1:cr>=2?.75:.5;p.sizeMult=m;p.riskAmt=Math.min(p.riskAmt*m,acct.balance*.05)}
@@ -175,6 +189,13 @@ function EIOCore(env){
  /* plain-English description of what one tap will do */
  function tapText(p){const m=meta(p.sym),side=p.dir>0?'BUY':'SELL',L=v=>fp(v,p.entry),u=n=>`${n.toLocaleString('en-AU')} ${m.unit}`;
   const lines=[];
+  if(p.mode==='profit'){const P=p.po,amt=x=>money(p.margin*x/100);
+   lines.push(`Open one <b>${side}</b> trade on ${m.name} of <b>${u(p.units)}</b> at about ${L(p.entry)}, committing about <b>${money(p.margin)}</b> (${P.margin}% of your balance).`);
+   lines.push(`<b>Take profit</b> at <b>${L(p.tp1)}</b>: +${P.tp}% of the money committed (about +${amt(P.tp)}).`);
+   lines.push(`Once it has been up +${P.lock}% (price ${L(p.lockAt)}), <b>lock that profit</b>: if it falls back to +${P.lock}% (about +${amt(P.lock)}), close it.`);
+   lines.push(`At <b>${poTimes(P)}</b> (your time), close it if it's in profit. If it's losing, keep it open; there is <b>no normal stop loss</b>.`);
+   lines.push(`<span class="mute">Disaster stop far away at ${L(p.sl)} (−${P.disaster}% of the money committed, about −${amt(P.disaster)}). If all Profit-only trades together are down ${P.net}% of your balance, they are all closed and the strategy rests until midnight.</span>`);
+   return lines}
   if(p.half>=1){lines.push(`Open <b>two ${side}</b> trades on ${m.name} of <b>${u(p.half)}</b> each at the current price (about ${L(p.entry)}).`);
    lines.push(`Put the <b>stop loss</b> on both at <b>${L(p.sl)}</b>. If price gets there, you lose about ${money(p.riskAmt)} in total, and no more.`);
    lines.push(`Take profit on the first at <b>${L(p.tp1)}</b> and on the second at <b>${L(p.tp2)}</b>.`);
@@ -190,6 +211,6 @@ function EIOCore(env){
 
  return {leverage,symOpen,kindOf,nextOpen,isWeekendClose,openLabel,KNOWN,DEFAULT_SETTINGS,meta,quoteToUSD,fp,money,tloc,etParts,marketOpen,calendarRisk,sessions,sessionOf,hKey,hLab,WD,etWd,patterns,sigH,activity,hourNow,aiTime,usdStrength,groups,todayPL,openLoss,dayRoom,locked,decide,tapText,grade,RANK}
 }
-EIOCore.KNOWN=KNOWN;EIOCore.MODES=MODES;EIOCore.MODE_KEYS=MODE_KEYS;EIOCore.modeOf=modeOf;EIOCore.DEFAULT_SETTINGS=DEFAULT_SETTINGS;
+EIOCore.KNOWN=KNOWN;EIOCore.MODES=MODES;EIOCore.MODE_KEYS=MODE_KEYS;EIOCore.modeOf=modeOf;EIOCore.PO_DEFAULT=PO_DEFAULT;EIOCore.poOf=poOf;EIOCore.poTimes=poTimes;EIOCore.DEFAULT_SETTINGS=DEFAULT_SETTINGS;
 if(typeof module!=='undefined')module.exports=EIOCore;else root.EIOCore=EIOCore;
 })(typeof window!=='undefined'?window:globalThis);
