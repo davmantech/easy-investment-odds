@@ -96,7 +96,10 @@ function EIOCore(env){
  /* ---------- account state ---------- */
  const groups=()=>(st.groups||[]).filter(g=>!g.closed);
  const todayPL=()=>st.account&&st.account.dayStart!=null?st.account.balance-st.account.dayStart-(st.account.cashToday||0):0; // deposits/withdrawals are not profit or loss
- const locked=()=>!!st.account&&todayPL()<=-st.account.balance*S().dayLimit/100;
+ // losses on trades still open (including ones opened outside the app) count towards the daily limit; open profits don't, because they can vanish
+ const openLoss=()=>st.account?Math.min(0,+st.account.unrealized||0):0;
+ const dayRoom=()=>st.account?st.account.balance*S().dayLimit/100+todayPL()+openLoss():0;
+ const locked=()=>!!st.account&&dayRoom()<=0;
 
  /* ---------- the decision ---------- */
  function decide(sym){const d=st.data[sym];if(!d||!d.a||!d.a.last){if(d)d.plan=null;return}
@@ -147,17 +150,19 @@ function EIOCore(env){
   const p={sym,score:sc,grade:g,dir:RANK[g]?dir:0,action:A[0],sub:A[1],cls:A[2],conf,cr,bench,why,warn,flags,price,go:A[2]==='up'||A[2]==='down',ts:now(),strategy:strat};
   if(hist)p.track=`When the app gave ${strat==='rebound'?'rebound ':''}signals on ${m.name} over the last ${Math.round(btU.days)} days, about ${Math.round(btU.winRate*10)} in 10 made money, and overall they ${btU.avgR>=0?'made':'lost'} money (${btU.avgR>=0?'+':''}${btU.avgR.toFixed(2)}R per trade).`;
   const R=st.reduce;if(p.dir&&R)warn.push(R.size<1?'Profit target reached: aiming for smaller profits with half-size trades':'Profit target reached: aiming for smaller, quicker profits');
-  if(p.dir){const risk=stopATR*L.atr,tf=R?R.tp:1;Object.assign(p,{entry:price,risk,sl:price-dir*risk,tp1:price+dir*t1*risk*tf,tp2:price+dir*t2*risk*tf,reduced:R||null});
+  if(p.dir){const spr=d.spread||0,atrRisk=stopATR*L.atr,risk=Math.max(atrRisk,8*spr),tf=R?R.tp:1;if(risk>atrRisk)p.stopWidened=1;Object.assign(p,{entry:price,risk,sl:price-dir*risk,tp1:price+dir*t1*risk*tf,tp2:price+dir*t2*risk*tf,reduced:R||null});
    const acct=st.account;p.riskAmt=acct?acct.balance*S().risk/100:null;const usdPer=st.fxUSD;const q=quoteToUSD(sym,price);
    if(p.riskAmt&&S().smartSize&&p.go){ // size by setup quality only, never by distance from a target
     const good=hist&&btU.avgR>=.3,m=cr>=3&&good?1.25:cr>=3?1:cr>=2?.75:.5;p.sizeMult=m;p.riskAmt=Math.min(p.riskAmt*m,acct.balance*.05)}
    if(p.riskAmt&&!S().smartSize&&p.go&&cr<2){p.sizeMult=.5;p.riskAmt*=.5} // low confidence: half size
-   if(p.riskAmt&&usdPer&&q){if(R&&R.size<1)p.riskAmt*=R.size;let u=Math.floor(p.riskAmt*usdPer/(risk*q));
+   if(p.riskAmt&&p.go){const room=dayRoom();if(p.riskAmt>room){p.riskAmt=Math.max(0,room);p.roomCapped=1}}
+   if(p.riskAmt&&usdPer&&q){if(R&&R.size<1)p.riskAmt*=R.size;let u=Math.floor(p.riskAmt*usdPer/((risk+spr)*q)); // size on stop distance plus the buy/sell gap, so the stated loss is the real loss
     // keep the money committed (margin) under the chosen % of the balance
     const pct=S().maxMarginPct||20,marginPerUnit=price*q/usdPer/leverage(sym),maxU=Math.floor(acct.balance*pct/100/marginPerUnit);
     if(maxU>0&&u>maxU){p.riskAmt*=maxU/u;u=maxU;p.marginCapped=pct}
     p.margin=u*marginPerUnit;p.half=Math.floor(u/2);p.units=p.half>=1?p.half*2:u}
-   if(p.go&&!(p.units>=1)){p.go=false;p.action='Too small to trade';p.sub=`Your risk per trade is too small for even 1 unit of ${m.name}.`;p.cls='mute'}}
+   if(p.go&&p.roomCapped&&p.riskAmt<acct.balance*S().risk/100*.25){p.go=false;p.action='Not enough room left today';p.sub='A new trade would risk going past your daily loss limit, so the app is sitting this one out.';p.cls='mute'}
+   else if(p.go&&!(p.units>=1)){p.go=false;p.action='Too small to trade';p.sub=`Your risk per trade is too small for even 1 unit of ${m.name}.`;p.cls='mute'}}
   d.plan=p;return p}
 
  /* plain-English description of what one tap will do */
@@ -176,7 +181,7 @@ function EIOCore(env){
   if(p.dir<0)lines.push('<span class="mute">A SELL (also called "short") makes money if the price falls.</span>');
   return lines}
 
- return {leverage,symOpen,kindOf,nextOpen,isWeekendClose,openLabel,KNOWN,DEFAULT_SETTINGS,meta,quoteToUSD,fp,money,tloc,etParts,marketOpen,calendarRisk,sessions,sessionOf,hKey,hLab,WD,etWd,patterns,sigH,activity,hourNow,aiTime,usdStrength,groups,todayPL,locked,decide,tapText,grade,RANK}
+ return {leverage,symOpen,kindOf,nextOpen,isWeekendClose,openLabel,KNOWN,DEFAULT_SETTINGS,meta,quoteToUSD,fp,money,tloc,etParts,marketOpen,calendarRisk,sessions,sessionOf,hKey,hLab,WD,etWd,patterns,sigH,activity,hourNow,aiTime,usdStrength,groups,todayPL,openLoss,dayRoom,locked,decide,tapText,grade,RANK}
 }
 EIOCore.KNOWN=KNOWN;EIOCore.DEFAULT_SETTINGS=DEFAULT_SETTINGS;
 if(typeof module!=='undefined')module.exports=EIOCore;else root.EIOCore=EIOCore;

@@ -81,6 +81,8 @@ function analyze(bars,opt){opt=opt||{};
  return {n,s,bars,e20,e50,H1,H4,h1e20,h1e50,h4e20,h4e50,last:scores[n-1],scores,bt,reb};
 }
 
+// a stop must be at least this many broker spreads away, so the buy/sell gap can't eat most of the risk
+const MIN_STOP_SPREADS=8;
 function backtest(s,scores,bars,opt){
  const minR=opt.minRank||2,spread=opt.spread||0,maxBars=opt.maxBars||96,stopATR=opt.stopATR||1.5,t1=opt.tp1R||1.5,t2=opt.tp2R||3,trades=[],n=s.c.length;let prev=null,first=-1;
  const half1=t1/2,full=t1/2+t2/2;
@@ -89,7 +91,7 @@ function backtest(s,scores,bars,opt){
   const rk=RANK[grade(sc.score)],dir=Math.sign(sc.score);
   const fresh=rk>=minR&&dir!==0&&(!prev||RANK[grade(prev.score)]<minR||Math.sign(prev.score)!==dir);
   prev=sc;if(!fresh)continue;
-  const entry=s.o[i+1]+dir*spread/2,risk=stopATR*sc.atr;if(!(risk>0))continue;
+  const entry=s.o[i+1]+dir*spread/2,risk=Math.max(stopATR*sc.atr,MIN_STOP_SPREADS*spread);if(!(risk>0))continue;
   let sl=entry-dir*risk,half=false,R=null,b;const tp1=entry+dir*t1*risk,tp2=entry+dir*t2*risk;
   const hit=(lvl,b)=>dir>0?s.h[b]>=lvl:s.l[b]<=lvl,stop=(lvl,b)=>dir>0?s.l[b]<=lvl:s.h[b]>=lvl;
   for(b=i+1;b<n&&b<=i+maxBars;b++){

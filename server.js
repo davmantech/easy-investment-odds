@@ -205,6 +205,11 @@ async function manageTrades() {
   const open = await broker.openTrades(); const openIds = new Set(open.map(t => t.id));
   // trades in the OANDA account that the app did not open (e.g. placed in the OANDA app): shown, never managed
   const mine = new Set(st.groups.flatMap(g => g.tradeIds)); st.others = open.filter(t => !mine.has(t.id));
+  for (const t of st.others) if (t.sl == null && !st.lastAlert['nostop:' + t.id]) {
+    st.lastAlert['nostop:' + t.id] = Date.now(); save();
+    const m = core.meta(t.sym);
+    await notify(`No stop loss: ${t.units > 0 ? 'BUY' : 'SELL'} ${m.name}`, `A trade of ${Math.abs(t.units).toLocaleString('en-AU')} ${m.unit} was opened outside the app with no stop loss, so nothing limits how much it can lose. Its losses now count towards your daily limit. Close it in the app, or add a stop in OANDA.`, { sym: t.sym, kind: 'nostop', dir: -1 });
+  }
   for (const g of core.groups()) {
     const m = core.meta(g.sym), alive = g.tradeIds.filter(id => openIds.has(id));
     g.live = open.filter(t => g.tradeIds.includes(t.id)).map(t => ({ id: t.id, units: t.units, upl: t.upl, sl: t.sl, tp: t.tp, margin: t.margin }));
@@ -425,7 +430,7 @@ function stateJSON() {
       rbt: a && a.reb ? { n: a.reb.bt.n, winRate: a.reb.bt.winRate, avgR: a.reb.bt.avgR, pf: isFinite(a.reb.bt.pf) ? a.reb.bt.pf : 99, maxDD: a.reb.bt.maxDD, days: a.reb.bt.days } : null,
       factors: a && a.last ? a.last.factors : null, pat: d.pat || null, ai: st.ai[sym] || null, chart: chartFor(sym) };
   });
-  const acct = st.account ? { ...st.account, dayPL: core.todayPL(), locked: core.locked(), limitLeft: st.account.balance * settings.dayLimit / 100 + core.todayPL() } : null;
+  const acct = st.account ? { ...st.account, dayPL: core.todayPL(), locked: core.locked(), limitLeft: core.dayRoom(), openLoss: core.openLoss() } : null;
   const auto = { on: settings.autoTrade && !LIVE, today: autoToday(), pausedUntil: st.pausedUntil > Date.now() ? st.pausedUntil : 0, streak: lossStreak(), targetRest: targetPause(), reduced: settings.afterTarget !== 'stop' && settings.afterTarget !== 'continue' ? targetReached() : null };
   const wkNow = weekOf(Date.now()), lastWk = weekOf(Date.now() - 7 * 864e5), sw = stats(closedIn('week', wkNow));
   const sweep = { on: settings.sweepOn, pct: settings.sweepPct, last: st.sweep, thisWeekPL: sw.pl, projected: sw.pl > 0 ? Math.floor(sw.pl * settings.sweepPct / 100) : 0,
@@ -478,7 +483,8 @@ const server = http.createServer(async (req, res) => {
       const b = await body(req);
       if (p === '/api/trade') { const g = await placeTrade(String(b.sym), +b.entry || null, false); for (const x of settings.watch) core.decide(x); await tick(); return send(res, 200, { ok: true, group: g }); }
       if (p === '/api/close') { const g = st.groups.find(x => x.id === b.id && !x.closed); if (!g) return send(res, 404, { error: 'Trade not found' }); await closeGroup(g, 'you closed it'); await tick(); return send(res, 200, { ok: true }); }
-      if (p === '/api/close-all') { for (const g of core.groups()) await closeGroup(g, 'emergency stop'); settings.autoTrade = false; save(); await notify('Emergency stop', 'All trades opened by the app were closed and auto-trading was switched off.', { kind: 'kill' }); await tick(); return send(res, 200, { ok: true }); }
+      if (p === '/api/close-outside') { const t = (st.others || []).find(x => x.id === String(b.id)); if (!t) return send(res, 404, { error: 'Trade not found' }); await broker.closeTrade(t.id); await tick(); return send(res, 200, { ok: true }); }
+      if (p === '/api/close-all') { for (const g of core.groups()) await closeGroup(g, 'emergency stop'); for (const t of st.others || []) { try { await broker.closeTrade(t.id); } catch (e) { if (e.status !== 404) noteErr('Close ' + t.id + ': ' + e.message); } } settings.autoTrade = false; save(); await notify('Emergency stop', 'All open trades were closed (including any opened outside the app) and auto-trading was switched off.', { kind: 'kill' }); await tick(); return send(res, 200, { ok: true }); }
       if (p === '/api/refresh') { await tick(true); return send(res, 200, { ok: true }); }
       if (p === '/api/research') { await research(String(b.sym)); core.decide(String(b.sym)); return send(res, 200, { ok: true }); }
       if (p === '/api/settings') {
