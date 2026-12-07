@@ -29,7 +29,7 @@ const MODES={
 const MODE_KEYS=['risk','dayLimit','maxOpen','alertRank','rebound','maxMarginPct','lossPause','maxPerDay'];
 // Profit-only strategy (practice only): no normal stop loss; take profit at +tp% of the money committed, lock +lock% once reached,
 // close winners at midnight, a far-away disaster stop per trade and a safety net on all of them together
-const PO_DEFAULT={margin:10,tp:20,lock:10,slots:4,net:10,disaster:50,closeTimes:['00:00','08:25']};
+const PO_DEFAULT={margin:10,tp:20,lock:10,trail:5,slots:4,net:10,disaster:50,closeTimes:['00:00','08:25']};
 const poOf=s=>({...PO_DEFAULT,...(s.po||{})});
 const hmLabel=hm=>{const [h,mi]=hm.split(':').map(Number);return h===0&&mi===0?'midnight':`${h%12||12}:${String(mi).padStart(2,'0')} ${h<12?'am':'pm'}`};
 const poTimes=P=>[...P.closeTimes].sort().map(hmLabel).join(' and ');
@@ -161,6 +161,7 @@ function EIOCore(env){
   else if(cr<(S().alertRank||2))A=['Weak signal: better to skip',S().alertRank===3&&cr===2?'Medium confidence only, and your setting is high confidence only.':'The signals only partly agree. Not worth the risk.','mute'];
   else if(PO&&st.po&&st.po.pausedUntil>now())A=['Profit-only paused for today',`The safety net closed all Profit-only trades after they lost ${PO.net}% of the balance together. It starts again ${tloc(st.po.pausedUntil)}.`,'mute'];
   else if(PO&&poOpen>=PO.slots)A=[`Good ${dir>0?'buy':'sell'}, but all ${PO.slots} positions are running`,'Profit-only mode runs at most '+PO.slots+' positions at a time.','warn'];
+  else if(PO&&st.po&&st.po.hold&&!st.po.hold.ok[sym])A=[`Good ${dir>0?'buy':'sell'}: waiting for the next trading period`,`Profits were closed at the morning close time. New positions open once ${m.name} reopens after its daily break (usually 8:35 am for currencies, 9:30 am for gold and oil).`,'mute'];
   else if(PO&&poPermits<=0)A=[`Good ${dir>0?'buy':'sell'}: waiting for a profit first`,`In Profit-only mode a new position only opens after another closes in profit, or after the profit-close times (${poTimes(PO)}).`,'warn'];
   else if(!PO&&nOpen>=S().maxOpen)A=[`Good ${dir>0?'buy':'sell'}, but you already have ${nOpen} trades open`,'The app keeps your total risk small by limiting open trades.','warn'];
   else A=[`${dir>0?'BUY':'SELL'} now${PO?' (profit-only)':strat==='rebound'?' (rebound)':''}`,`${conf} confidence${strat==='rebound'?' · a bounce inside a sideways range':''}`,dir>0?'up':'down'];
@@ -192,7 +193,7 @@ function EIOCore(env){
   if(p.mode==='profit'){const P=p.po,amt=x=>money(p.margin*x/100);
    lines.push(`Open one <b>${side}</b> trade on ${m.name} of <b>${u(p.units)}</b> at about ${L(p.entry)}, committing about <b>${money(p.margin)}</b> (${P.margin}% of your balance).`);
    lines.push(`<b>Take profit</b> at <b>${L(p.tp1)}</b>: +${P.tp}% of the money committed (about +${amt(P.tp)}).`);
-   lines.push(`Once it has been up +${P.lock}% (price ${L(p.lockAt)}), <b>lock that profit</b>: if it falls back to +${P.lock}% (about +${amt(P.lock)}), close it.`);
+   lines.push(`Once it has been up +${P.lock}% (price ${L(p.lockAt)}), <b>lock that profit</b>: if it falls back to +${P.lock}% (about +${amt(P.lock)}), close it. If it keeps rising, the lock <b>trails ${P.trail}% behind the best profit</b>.`);
    lines.push(`At <b>${poTimes(P)}</b> (your time), close it if it's in profit. If it's losing, keep it open; there is <b>no normal stop loss</b>.`);
    lines.push(`<span class="mute">Disaster stop far away at ${L(p.sl)} (−${P.disaster}% of the money committed, about −${amt(P.disaster)}). If all Profit-only trades together are down ${P.net}% of your balance, they are all closed and the strategy rests until midnight.</span>`);
    return lines}

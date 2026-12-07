@@ -186,6 +186,7 @@ async function placeTrade(sym, seenEntry, auto) {
       if (LIVE) throw new Error('Profit-only trades work on the practice account only.');
       if (core.groups().filter(x => x.mode === 'profit').length >= PO.slots) throw new Error(`All ${PO.slots} Profit-only positions are already running.`);
       if (!st.po || st.po.permits <= 0) throw new Error('Waiting for a Profit-only trade to close in profit before opening another.');
+      if (st.po.hold && !st.po.hold.ok[sym]) throw new Error('Profits were closed at the morning close time. New positions open once this market reopens after its daily break.');
     } else if (core.groups().length >= settings.maxOpen) throw new Error('You already have the maximum number of open trades.');
     if (core.locked()) throw new Error('Daily loss limit reached. No new trades today.');
     const m = core.meta(sym), ids = [];
@@ -223,12 +224,15 @@ async function manageTrades() {
     if (g.mode === 'profit' && alive.length) {
       const upl = g.live.reduce((a, t) => a + (t.upl || 0), 0), lockAmt = g.margin * g.po.lock / 100;
       g.peak = Math.max(g.peak || 0, upl);
-      if (!g.locked && g.peak >= lockAmt) {
-        const lev = core.leverage(g.sym), lockPx = g.entry + g.dir * g.entry * g.po.lock / 100 / lev;
-        try { for (const id of alive) await broker.setStop(id, g.sym, lockPx); g.locked = true; g.lockAt = lockPx; save();
-          await notify(`Profit locked: ${m.name}`, `It reached +${g.po.lock}% of the money committed. If it falls back there (${core.fp(lockPx, g.entry)}), it closes with about +${core.money(lockAmt)}. Otherwise it runs to the +${g.po.tp}% target.`, { sym: g.sym, kind: 'tp1', dir: g.dir }); }
-        catch (e) { // price already fell back below the lock level before the stop could be set: close now while still in profit
-          if (upl > 0) { await closeGroup(g, `profit lock: fell back to +${g.po.lock}%`); } else noteErr('Profit lock: ' + e.message); }
+      // profit lock: at +lock% the stop moves to +lock%; after that it trails `trail`% behind the best profit (in 0.5% steps)
+      const trail = g.po.trail ?? 5, peakPct = g.peak / g.margin * 100;
+      const want = g.peak >= lockAmt ? Math.max(g.po.lock, Math.floor((peakPct - trail) * 2) / 2) : null;
+      if (want != null && (!g.locked || want >= (g.lockPct || 0) + .5)) {
+        const lev = core.leverage(g.sym), lockPx = g.entry + g.dir * g.entry * want / 100 / lev, first = !g.locked;
+        try { for (const id of alive) await broker.setStop(id, g.sym, lockPx); g.locked = true; g.lockPct = want; g.lockAt = lockPx; save();
+          if (first) await notify(`Profit locked: ${m.name}`, `It reached +${g.po.lock}% of the money committed. If it falls back there (${core.fp(lockPx, g.entry)}), it closes with about +${core.money(lockAmt)}. If it keeps rising, the lock follows ${trail}% behind the best profit, up to the +${g.po.tp}% target.`, { sym: g.sym, kind: 'tp1', dir: g.dir }); }
+        catch (e) { // the price may already be back below the new lock level: close now while still in profit; otherwise try again next check
+          if (upl > 0 && upl <= g.margin * want / 100) await closeGroup(g, `profit lock: fell back to +${want}%`); else noteErr('Profit lock: ' + e.message); }
       }
     }
     // first half finished while the second is still running
@@ -245,8 +249,8 @@ async function manageTrades() {
       for (const id of g.tradeIds) { try { const t = await broker.trade(id); pl += t.realizedPL; g.exits.push({ id, price: t.closePrice, pl: t.realizedPL }); } catch (e) {} }
       // how it closed: compare each exit with the stop / targets (within a quarter of the stop distance)
       const near = (a, b) => a != null && b != null && Math.abs(a - b) <= Math.abs(g.entry - g.sl) * .25;
-      if (g.mode === 'profit') { const tol = Math.abs(g.tp1 - g.lockAt) * .3;
-        g.how = g.flags.closedBy || g.exits.map(x => Math.abs(x.price - g.tp1) <= tol ? `take profit (+${g.po.tp}%)` : g.locked && Math.abs(x.price - g.lockAt) <= tol ? `profit lock (+${g.po.lock}%)` : Math.abs(x.price - g.sl) <= tol ? `disaster stop (−${g.po.disaster}%)` : 'other').join(' + '); }
+      if (g.mode === 'profit') { const tol = Math.abs(g.tp1 - g.entry) * .12;
+        g.how = g.flags.closedBy || g.exits.map(x => Math.abs(x.price - g.tp1) <= tol ? `take profit (+${g.po.tp}%)` : g.locked && Math.abs(x.price - g.lockAt) <= tol ? `profit lock (+${g.lockPct ?? g.po.lock}%)` : Math.abs(x.price - g.sl) <= tol ? `disaster stop (−${g.po.disaster}%)` : 'other').join(' + '); }
       else g.how = g.flags.closedBy || g.exits.map(x => near(x.price, g.tp2) || near(x.price, g.tp1) ? 'target' : g.beMoved && near(x.price, g.entry) ? 'stop at entry' : near(x.price, g.sl) ? 'stop loss' : 'other').join(' + ');
       g.R = g.riskAmt ? pl / g.riskAmt : null;
       g.closed = true; g.closedAt = Date.now(); g.pl = pl;
@@ -284,8 +288,15 @@ async function poCheck() {
     let closed = 0, sum = 0;
     for (const g of list) { const u = poUpl(g), open = st.openBySym ? st.openBySym[g.sym] !== false : true;
       if (u > 0 && open) { await closeGroup(g, `${localHM(Date.now()).hm < '01:00' ? 'midnight' : 'scheduled'} close: closed in profit`); closed++; sum += u; } }
+    const hm = st.po.cut === 'old' ? '' : poCut().slice(11);
+    st.po.hold = hm && hm !== '00:00' ? { at: Date.now(), closed: {}, ok: {} } : null; // after 8:25 am: wait for the next trading period
     st.po.cut = poCut(); st.po.permits = Math.max(0, P.slots - (list.length - closed)); save();
-    if (closed) await notify('Profit-only: profits closed', `Closed ${closed} trade${closed > 1 ? 's' : ''} in profit (about +${core.money(sum)}). ${list.length - closed} losing trade${list.length - closed === 1 ? '' : 's'} kept open. Up to ${st.po.permits} new position${st.po.permits === 1 ? '' : 's'} can open now.`, { kind: 'info' });
+    if (closed) await notify('Profit-only: profits closed', `Closed ${closed} trade${closed > 1 ? 's' : ''} in profit (about +${core.money(sum)}). ${list.length - closed} losing trade${list.length - closed === 1 ? '' : 's'} kept open. Up to ${st.po.permits} new position${st.po.permits === 1 ? '' : 's'} can open ${st.po.hold ? 'once markets reopen after the daily break' : 'now'}.`, { kind: 'info' });
+  }
+  const H = st.po.hold;
+  if (H) { // a market counts as reopened once the app has seen it closed for its daily break and open again
+    for (const sym of settings.watch) { const o = st.openBySym ? st.openBySym[sym] !== false : true; if (!o) H.closed[sym] = 1; else if (H.closed[sym]) H.ok[sym] = 1; }
+    if (Date.now() - H.at > 4 * 36e5) st.po.hold = null; // safety: never wait more than 4 hours
   }
   const total = list.reduce((a, g) => a + poUpl(g), 0);
   if (list.length && st.account && total <= -st.account.balance * P.net / 100) { // safety net
@@ -487,7 +498,7 @@ function stateJSON() {
   const mOpen = (MOCK && !process.env.MOCK_CLOSED) || core.marketOpen(), nOpen = mOpen ? null : Math.min(...settings.watch.map(s => core.nextOpen(null, s)));
   const marketInfo = { open: mOpen, nextOpen: nOpen, nextOpenLabel: nOpen ? core.openLabel(nOpen) : null, weekend: !mOpen && core.isWeekendClose() };
   const P = EIOCore.poOf(settings), pol = poGroups();
-  const po = { on: settings.strategy === 'profit', ...P, open: pol.length, permits: st.po ? st.po.permits : P.slots, pausedUntil: st.po && st.po.pausedUntil > Date.now() ? st.po.pausedUntil : 0, openPL: pol.reduce((a, g) => a + poUpl(g), 0) };
+  const po = { on: settings.strategy === 'profit', ...P, open: pol.length, permits: st.po ? st.po.permits : P.slots, pausedUntil: st.po && st.po.pausedUntil > Date.now() ? st.po.pausedUntil : 0, hold: !!(st.po && st.po.hold), openPL: pol.reduce((a, g) => a + poUpl(g), 0) };
   return { po, marketInfo, sweep, plan: targetPlan(), perf: performance(), auto, mock: MOCK, live: LIVE, news: !!process.env.ANTHROPIC_API_KEY, push: !!webpush, settings, account: acct, marketOpen: (MOCK && !process.env.MOCK_CLOSED) || core.marketOpen(), sessions: core.sessions(), lastUpdate: st.lastUpdate,
     others: (st.others || []).map(t => ({ ...t, name: core.meta(t.sym).name, unit: core.meta(t.sym).unit })), brokerOpen: (st.others || []).length + core.groups().reduce((a, g) => a + (g.live ? g.live.length : g.tradeIds.length), 0),
     markets, groups: core.groups().map(tradeView), history: st.groups.filter(g => g.closed).slice(-20).reverse(), alerts: st.alerts.slice(0, 50), errors: st.errors.slice(0, 5), known: Object.keys(EIOCore.KNOWN).map(k => ({ sym: k, name: EIOCore.KNOWN[k].name })) };
@@ -565,7 +576,7 @@ const server = http.createServer(async (req, res) => {
         save(); tick(true); return send(res, 200, { ok: true, settings });
       }
       if (p === '/api/mock-sweep' && MOCK) { st.sweep = null; if (b.fakePL) st.groups.push({ id: 'fake', sym: 'XAU_USD', dir: 1, closed: true, closedAt: Date.now(), openedAt: Date.now(), pl: +b.fakePL, flags: {}, tradeIds: [] }); const g = st.groups.filter(x => x.closed); for (const x of g) x.closedAt -= 7 * 864e5; await payYourself(Date.now()); return send(res, 200, { ok: true, sweep: st.sweep }); }
-      if (p === '/api/mock-po' && MOCK) { if (b.net != null) settings.po.net = +b.net; else if (st.po) st.po.cut = 'old'; await tick(); return send(res, 200, { ok: true, po: st.po }); }
+      if (p === '/api/mock-po' && MOCK) { if (b.net != null) settings.po.net = +b.net; else if (b.closeTimes) settings.po.closeTimes = b.closeTimes; else if (st.po) st.po.cut = 'old'; await tick(); return send(res, 200, { ok: true, po: st.po }); }
       if (p === '/api/mock-outside' && MOCK) { await broker.marketOrder('XAU_USD', 3, null, null); await tick(); return send(res, 200, { ok: true }); }
       if (p === '/api/mock-transfer' && MOCK) { broker.mockTransfer(+b.amount || 0); await tick(); return send(res, 200, { ok: true }); }
       if (p === '/api/push/subscribe') { if (b.sub && b.sub.endpoint && !st.subs.some(s => s.endpoint === b.sub.endpoint)) { st.subs.push(b.sub); save(); } await notify('Alerts are on', 'You will get a notification here for strong setups and for anything that happens to your trades.', { kind: 'info' }); return send(res, 200, { ok: true }); }
