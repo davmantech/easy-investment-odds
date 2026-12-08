@@ -224,15 +224,20 @@ async function manageTrades() {
     const m = core.meta(g.sym), alive = g.tradeIds.filter(id => openIds.has(id));
     g.live = open.filter(t => g.tradeIds.includes(t.id)).map(t => ({ id: t.id, units: t.units, upl: t.upl, sl: t.sl, tp: t.tp, margin: t.margin }));
     if (g.mode === 'profit' && alive.length) {
-      const upl = g.live.reduce((a, t) => a + (t.upl || 0), 0), lockAmt = g.margin * g.po.lock / 100;
+      const NP = EIOCore.poOf(settings); // current settings apply to open trades too (a lock already set is never loosened)
+      const upl = g.live.reduce((a, t) => a + (t.upl || 0), 0), lockAmt = g.margin * NP.lock / 100;
       g.peak = Math.max(g.peak || 0, upl);
       // profit lock: at +lock% the stop moves to +lock%; after that it trails `trail`% behind the best profit (in 0.5% steps)
-      const trail = g.po.trail ?? 5, peakPct = g.peak / g.margin * 100;
-      const want = g.peak >= lockAmt ? Math.max(g.po.lock, Math.floor((peakPct - trail) * 2) / 2) : null;
+      const trail = NP.trail, peakPct = g.peak / g.margin * 100;
+      let want = g.peak >= lockAmt ? Math.max(NP.lock, Math.floor((peakPct - trail) * 2) / 2) : null;
+      // not locked yet but already past its best (e.g. the lock was just lowered): lock at the highest level the price still supports
+      if (want != null && !g.locked) { const now = Math.floor(upl / g.margin * 100 * 2) / 2; want = now >= NP.lock ? Math.min(want, now) : null; }
       if (want != null && (!g.locked || want >= (g.lockPct || 0) + .5)) {
         const lev = core.leverage(g.sym), lockPx = g.entry + g.dir * g.entry * want / 100 / lev, first = !g.locked;
-        try { for (const id of alive) await broker.setStop(id, g.sym, lockPx); g.locked = true; g.lockPct = want; g.lockAt = lockPx; save();
-          if (first) await notify(`Profit locked: ${m.name}`, `It reached +${g.po.lock}% of the money committed. If it falls back there (${core.fp(lockPx, g.entry)}), it closes with about +${core.money(lockAmt)}. If it keeps rising, the lock follows ${trail}% behind the best profit, with no fixed take-profit.`, { sym: g.sym, kind: 'tp1', dir: g.dir }); }
+        if (upl < g.margin * want / 100) { // already back below that level: a locked trade closes now; an unlocked one (e.g. after lowering the lock) waits to get back there
+          if (g.locked && upl > 0) await closeGroup(g, `profit lock: fell back to +${want}%`);
+        } else try { for (const id of alive) await broker.setStop(id, g.sym, lockPx); g.locked = true; g.lockPct = want; g.lockAt = lockPx; save();
+          if (first) await notify(`Profit locked: ${m.name}`, `It reached +${NP.lock}% of the money committed. If it falls back there (${core.fp(lockPx, g.entry)}), it closes with about +${core.money(lockAmt)}. If it keeps rising, the lock follows ${trail}% behind the best profit, with no fixed take-profit.`, { sym: g.sym, kind: 'tp1', dir: g.dir }); }
         catch (e) { // the price may already be back below the new lock level: close now while still in profit; otherwise try again next check
           if (upl > 0 && upl <= g.margin * want / 100) await closeGroup(g, `profit lock: fell back to +${want}%`); else noteErr('Profit lock: ' + e.message); }
       }
@@ -251,8 +256,8 @@ async function manageTrades() {
       for (const id of g.tradeIds) { try { const t = await broker.trade(id); pl += t.realizedPL; g.exits.push({ id, price: t.closePrice, pl: t.realizedPL }); } catch (e) {} }
       // how it closed: compare each exit with the stop / targets (within a quarter of the stop distance)
       const near = (a, b) => a != null && b != null && Math.abs(a - b) <= Math.abs(g.entry - g.sl) * .25;
-      if (g.mode === 'profit') { const tol = Math.abs(g.entry * g.po.lock / 100 / core.leverage(g.sym)) * .25;
-        g.how = g.flags.closedBy || g.exits.map(x => g.locked && Math.abs(x.price - g.lockAt) <= tol ? `profit lock (+${g.lockPct ?? g.po.lock}%)` : Math.abs(x.price - g.sl) <= tol ? `disaster stop (−${g.po.disaster}%)` : 'other').join(' + '); }
+      if (g.mode === 'profit') { const tol = Math.abs(g.entry * (g.lockPct || EIOCore.poOf(settings).lock) / 100 / core.leverage(g.sym)) * .25;
+        g.how = g.flags.closedBy || g.exits.map(x => g.locked && Math.abs(x.price - g.lockAt) <= tol ? `profit lock (+${g.lockPct ?? EIOCore.poOf(settings).lock}%)` : Math.abs(x.price - g.sl) <= tol ? `disaster stop (−${g.po.disaster}%)` : 'other').join(' + '); }
       else g.how = g.flags.closedBy || g.exits.map(x => near(x.price, g.tp2) || near(x.price, g.tp1) ? 'target' : g.beMoved && near(x.price, g.entry) ? 'stop at entry' : near(x.price, g.sl) ? 'stop loss' : 'other').join(' + ');
       g.R = g.riskAmt ? pl / g.riskAmt : null;
       g.closed = true; g.closedAt = Date.now(); g.pl = pl;
@@ -560,6 +565,11 @@ const server = http.createServer(async (req, res) => {
       if (p === '/api/close-all') { for (const g of core.groups()) await closeGroup(g, 'emergency stop'); for (const t of st.others || []) { try { await broker.closeTrade(t.id); } catch (e) { if (e.status !== 404) noteErr('Close ' + t.id + ': ' + e.message); } } settings.autoTrade = false; save(); await notify('Emergency stop', 'All open trades were closed (including any opened outside the app) and auto-trading was switched off.', { kind: 'kill' }); await tick(); return send(res, 200, { ok: true }); }
       if (p === '/api/refresh') { await tick(true); return send(res, 200, { ok: true }); }
       if (p === '/api/research') { await research(String(b.sym)); core.decide(String(b.sym)); return send(res, 200, { ok: true }); }
+      if (p === '/api/po') {
+        const v = Math.round(+b.lock * 2) / 2; if (!(v >= 1 && v <= 50)) return send(res, 400, { error: 'The profit lock must be between 1% and 50%.' });
+        settings.po = { ...EIOCore.poOf(settings), lock: v }; settings.po.trail = v / 2; save();
+        tick(true); return send(res, 200, { ok: true, settings });
+      }
       if (p === '/api/mode') {
         if (b.mode === 'profit') {
           if (LIVE) return send(res, 400, { error: 'Profit-only works on the practice account only.' });

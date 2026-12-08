@@ -30,7 +30,8 @@ const MODE_KEYS=['risk','dayLimit','maxOpen','alertRank','rebound','maxMarginPct
 // Profit-only strategy (practice only): no normal stop loss; take profit at +tp% of the money committed, lock +lock% once reached,
 // close winners at midnight, a far-away disaster stop per trade and a safety net on all of them together
 const PO_DEFAULT={minWin:65,horizon:480,margin:10,lock:10,trail:5,slots:4,net:10,disaster:50,closeTimes:['00:00','08:25']};
-const poOf=s=>({...PO_DEFAULT,...(s.po||{})});
+// the profit lock is editable (1–50%); the trailing gap always follows it at half the lock
+const poOf=s=>{const P={...PO_DEFAULT,...(s.po||{})};P.lock=Math.min(50,Math.max(1,+P.lock||10));P.trail=P.lock/2;return P};
 const hmLabel=hm=>{const [h,mi]=hm.split(':').map(Number);return h===0&&mi===0?'midnight':`${h%12||12}:${String(mi).padStart(2,'0')} ${h<12?'am':'pm'}`};
 const poTimes=P=>[...P.closeTimes].sort().map(hmLabel).join(' and ');
 const modeOf=s=>s.strategy==='profit'?'profit':Object.keys(MODES).find(k=>MODE_KEYS.every(f=>MODES[k][f]===s[f]))||'custom';
