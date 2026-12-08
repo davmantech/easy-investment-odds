@@ -140,11 +140,11 @@ function profitSim(a,opt){
    if(lock!=null&&aP<=lock){r=lock;how='lock';break}
    peak=Math.max(peak,fP);
    if(peak>=P.lock){const w=Math.max(P.lock,Math.floor((peak-P.trail)*2)/2);if(lock==null||w>lock)lock=w}
-   const m0=P.tzMin(bars[b].t),m1=m0+15;let cut=false;
-   for(const ct of P.closeMins)if(m0<=ct&&ct<m1||m1>1440&&ct<m1-1440){cut=true;if(ct===0)crossedMid=true}
+   const k=P.cutIn(bars[b].t,bars[b].t+9e5);let cut=!!k;if(k==='midnight')crossedMid=true;
    if(cut){const cp=pct(s.c[b]);if(cp>0){r=cp;how='closetime';break}}
   }
   if(r==null){b=Math.min(b,n-1);r=pct(s.c[b]);how=b>=n-1?'open':'timeout'}
+  r-=(bars[b].t-bars[i].t)/864e5*lev*(P.finDay??.012); // overnight financing: about 0.012% of the full position value per day, as % of the money committed
   trades.push({t:bars[i].t,dir,kind:sg.kind,r,how,hours:(bars[b].t-bars[i].t)/36e5,mae,overnight:crossedMid,hour:Math.floor(P.tzMin(bars[i].t)/60)});
   if(how==='open')break;i=b;
  }
@@ -155,7 +155,10 @@ function profitSim(a,opt){
  const byHour=[];for(let k=0;k<8;k++)byHour.push(sum(trades.filter(t=>(t.hour/3|0)===k)));
  const byKind={};for(const k of ['trend','reversal','rebound'])byKind[k]=sum(trades.filter(t=>t.kind===k));
  const tr=trades.filter(t=>t.kind!=='reversal'); // buy/sell lines describe following the market (trend and rebound); reversal trades have their own line
- return {...sum(trades),buy:sum(tr.filter(t=>t.dir>0)),sell:sum(tr.filter(t=>t.dir<0)),byHour,byKind,days:(bars[n-1].t-bars[0].t)/864e5};
+ // the last 2 weeks on their own: a check that what worked earlier still works now
+ const t14=bars[n-1].t-14*864e5,rc=trades.filter(t=>t.t>=t14),rtr=rc.filter(t=>t.kind!=='reversal'),recent={buy:sum(rtr.filter(t=>t.dir>0)),sell:sum(rtr.filter(t=>t.dir<0)),byKind:{}};
+ for(const k of ['trend','reversal','rebound'])recent.byKind[k]=sum(rc.filter(t=>t.kind===k));
+ return {...sum(trades),buy:sum(tr.filter(t=>t.dir>0)),sell:sum(tr.filter(t=>t.dir<0)),byHour,byKind,recent,days:(bars[n-1].t-bars[0].t)/864e5};
 }
 
 // a stop must be at least this many broker spreads away, so the buy/sell gap can't eat most of the risk

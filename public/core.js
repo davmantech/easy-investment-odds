@@ -29,11 +29,19 @@ const MODES={
 const MODE_KEYS=['risk','dayLimit','maxOpen','alertRank','rebound','maxMarginPct','lossPause','maxPerDay'];
 // Profit-only strategy (practice only): no normal stop loss; take profit at +tp% of the money committed, lock +lock% once reached,
 // close winners at midnight, a far-away disaster stop per trade and a safety net on all of them together
-const PO_DEFAULT={minWin:65,horizon:480,margin:10,lock:10,trail:5,slots:4,net:10,disaster:50,closeTimes:['00:00','08:25']};
+// close times: local midnight, and 5 minutes before the New York 5 pm rollover (the markets' daily break), whatever the season
+const PO_DEFAULT={minWin:65,horizon:480,margin:10,lock:10,trail:5,slots:4,net:10,disaster:50,closeTimes:['00:00','rollover'],finDay:.012};
 // the profit lock is editable (1–50%); the trailing gap always follows it at half the lock
-const poOf=s=>{const P={...PO_DEFAULT,...(s.po||{})};P.lock=Math.min(50,Math.max(1,+P.lock||10));P.trail=P.lock/2;return P};
+const poOf=s=>{const P={...PO_DEFAULT,...(s.po||{})};if(!Array.isArray(P.closeTimes)||P.closeTimes.includes('08:25'))P.closeTimes=PO_DEFAULT.closeTimes;P.lock=Math.min(50,Math.max(1,+P.lock||10));P.trail=P.lock/2;return P};
 const hmLabel=hm=>{const [h,mi]=hm.split(':').map(Number);return h===0&&mi===0?'midnight':`${h%12||12}:${String(mi).padStart(2,'0')} ${h<12?'am':'pm'}`};
-const poTimes=P=>[...P.closeTimes].sort().map(hmLabel).join(' and ');
+const poTimes=(P,rollLabel)=>P.closeTimes.map(x=>x==='rollover'?`just before the New York close${rollLabel?` (${rollLabel} now)`:''}`:hmLabel(x)).join(' and ');
+// wall-clock time in a time zone -> exact moment (ms)
+function wallToUTC(zone,y,mo,d,h,mi){let t=Date.UTC(y,mo-1,d,h,mi);for(let k=0;k<3;k++){const p={};for(const x of new Intl.DateTimeFormat('en-CA',{timeZone:zone,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(new Date(t)))p[x.type]=x.value;t+=Date.UTC(y,mo-1,d,h,mi)-Date.UTC(+p.year,+p.month-1,+p.day,+p.hour%24,+p.minute)}return t}
+const ymd=(zone,t)=>new Date(t).toLocaleDateString('en-CA',{timeZone:zone}).split('-').map(Number);
+// the moments, on the local date of t, when Profit-only closes its winners: [{t, kind:'midnight'|'morning'}]
+function poCutsOn(tz,t,P){const [y,mo,d]=ymd(tz,t),out=[],day=`${y}-${mo}-${d}`;
+ for(const x of P.closeTimes){if(x==='rollover'){for(const dd of [-1,0]){const [Y,M,D]=ymd('America/New_York',Date.UTC(y,mo-1,d+dd,12)),c=wallToUTC('America/New_York',Y,M,D,16,55),[a,b,e]=ymd(tz,c);if(`${a}-${b}-${e}`===day)out.push({t:c,kind:'morning'})}}
+  else{const [h,mi]=x.split(':').map(Number);out.push({t:wallToUTC(tz,y,mo,d,h,mi),kind:h===0&&mi===0?'midnight':'scheduled'})}}return out.sort((a,b)=>a.t-b.t)}
 const modeOf=s=>s.strategy==='profit'?'profit':Object.keys(MODES).find(k=>MODE_KEYS.every(f=>MODES[k][f]===s[f]))||'custom';
 const DEFAULT_SETTINGS={strategy:'normal',reversal:true,tz:'Australia/Adelaide',risk:1,dayLimit:3,maxOpen:2,alertRank:2,autoTrade:false,confirm:true,
  maxPerDay:4,lossPause:2,goodSessions:true,summaryHour:7,
@@ -77,6 +85,9 @@ function EIOCore(env){
  function sessions(){const t=now(),o=[];const T=hourAt('Asia/Tokyo',t),L=hourAt('Europe/London',t),N=hourAt('America/New_York',t);if(T>=9&&T<17)o.push('Tokyo');if(L>=8&&L<17)o.push('London');if(N>=8&&N<17)o.push('New York');return o}
  function sessionOf(t){const N=hourAt('America/New_York',t),L=hourAt('Europe/London',t);return N>=8&&N<17?'New York':L>=8&&L<17?'London':'Asia / overnight'}
 
+ // local time of today's (or the next) morning close, e.g. "8:25 am"; and when a market reopens after its next daily break
+ function rollLabel(){const P=poOf(S()),t=now(),c=[...poCutsOn(tz(),t,P),...poCutsOn(tz(),t+864e5,P)].find(x=>x.kind==='morning'&&x.t>t-12*36e5);return c?new Date(c.t).toLocaleTimeString('en-AU',{timeZone:tz(),hour:'numeric',minute:'2-digit'}):null}
+ function reopenAfterBreak(sym){let t=now();for(let k=0;k<12*60&&symOpen(sym,new Date(t));k++)t+=6e4;return nextOpen(t,sym)}
  /* ---------- time of day ---------- */
  let hkFmt=null,hkTz=null;
  function hKey(t){if(hkTz!==tz()){hkTz=tz();hkFmt=new Intl.DateTimeFormat('en-US',{timeZone:hkTz,hour:'numeric',minute:'numeric',hourCycle:'h23'})}const p=hkFmt.formatToParts(new Date(t));let h=0,mi=0;for(const x of p){if(x.type==='hour')h=+x.value%24;if(x.type==='minute')mi=+x.value}return h*60+mi}
@@ -118,7 +129,7 @@ function EIOCore(env){
 
  /* ---------- the decision ---------- */
  function decide(sym){const d=st.data[sym];if(!d||!d.a||!d.a.last){if(d)d.plan=null;return}
-  const L=d.a.last,m=meta(sym),bt=d.a.bt,price=d.a.s.c[d.a.n-1];let sc=L.score;const flags=[],why=[],warn=[];const dir0=Math.sign(sc),up=dir0>0;
+  const L=d.a.last,m=meta(sym),bt=d.a.bt,price=d.px||d.a.s.c[d.a.n-1]; /* the current price; the analysis itself uses finished candles */let sc=L.score;const flags=[],why=[],warn=[];const dir0=Math.sign(sc),up=dir0>0;
   const F=Object.fromEntries(L.factors.map(f=>[f.label,f.pts]));
   if(dir0){const tr=['4-hour trend','1-hour trend','15-min trend'].filter(k=>Math.sign(F[k])===dir0).length;
    if(tr===3)why.push(`The price has been ${up?'rising':'falling'} on the short, medium and longer-term charts`);else if(tr===2)why.push(`Most of the charts show the price ${up?'rising':'falling'}`);
@@ -153,26 +164,29 @@ function EIOCore(env){
   if(isPO()&&S().reversal!==false&&RV&&(!RANK[grade(sc)]||strat==='rebound'||(sc>0?OB.ob:OB.os))){strat='reversal';sc=RV.score;why.length=0;warn.length=0;why.push(...RV.why);warn.push(...RV.warn)}
   const g=grade(sc),dir=Math.sign(sc);
   const hist=btU.n>=15;let cr=0,bench=false;
-  const POon=isPO(),PH=POon&&d.a.po,PHd=PH?(strat==='reversal'?PH.byKind&&PH.byKind.reversal:dir>0?PH.buy:PH.sell):null,PHx=strat==='reversal'?PHd:PHd&&PHd.n>=8?PHd:PH&&PH.byKind?PH.byKind[strat]:PH,hb=Math.floor(zParts(S().tz).m/180),PHh=PH&&PH.byHour?PH.byHour[hb]:null;
+  const POon=isPO(),PH=POon&&d.a.po,PHd=PH?(strat==='reversal'?PH.byKind&&PH.byKind.reversal:dir>0?PH.buy:PH.sell):null,PHx=strat==='reversal'?PHd:PHd&&PHd.n>=8?PHd:PH&&PH.byKind?PH.byKind[strat]:PH,hb=Math.floor(zParts(S().tz).m/180),PHh=PH&&PH.byHour?PH.byHour[hb]:null,RC=PH&&PH.recent,PHr=RC?(strat==='reversal'?RC.byKind.reversal:(dir>0?RC.buy:RC.sell).n>=4?(dir>0?RC.buy:RC.sell):RC.byKind[strat]):null;
   if(RANK[g]){cr=RANK[g];if(POon){if(PHx&&PHx.n>=10&&PHx.win>=.8&&PHx.avg>0)cr++}else if(hist&&btU.avgR>=.3)cr++;if(newsC)cr--;if(warn.length>=2)cr--;if(!POon&&hist&&btU.avgR<0){bench=true;cr=0}}
   cr=Math.max(0,Math.min(3,cr));const PO=isPO()?poOf(S()):null,poOpen=groups().filter(x=>x.mode==='profit').length,poPermits=st.po?st.po.permits:(PO?PO.slots:0);const conf=['','Low','Medium','High'][cr],nOpen=groups().length,mine=groups().find(x=>x.sym===sym);
   let A;
-  if(symClosed){const wk=isWeekendClose();A=['Market closed',`${wk?"Showing Friday's close":'Daily break'}. ${m.name} reopens ${openLabel(nextOpen(null,sym))} (your time) and the app starts watching it again then.`,'mute']}
-  else if(locked())A=['Stop for today','You have reached your daily loss limit. Stopping now protects your account.','mute'];
+  if(symClosed&&symOpen(sym))A=['Market closed by the broker','OANDA is not taking trades on '+m.name+' right now (often a public holiday or a short pause). The app checks again every 30 seconds.','mute'];
+  else if(symClosed){const wk=isWeekendClose();A=['Market closed',`${wk?"Showing Friday's close":'Daily break'}. ${m.name} reopens ${openLabel(nextOpen(null,sym))} (your time) and the app starts watching it again then.`,'mute']}
+  else if(locked())A=['Stop for today',isPO()?`Losses today (including open trades) have reached the Profit-only safety net of ${poOf(S()).net}% of your balance.`:'You have reached your daily loss limit. Stopping now protects your account.','mute'];
   else if(mine)A=[`You're in a ${mine.dir>0?'BUY':'SELL'} trade`,'The app is managing it for you. See "Your open trades".','mute'];
   else if((st.others||[]).some(t=>t.sym===sym)){const o=st.others.find(t=>t.sym===sym);A=[`You have a ${o.units>0?'BUY':'SELL'} trade here opened outside the app`,'The app won\'t open another trade on this market, in either direction, until that one is closed.','mute']}
+  else if(POon&&st.po&&st.po.rest&&st.po.rest[sym]>now())A=[`Resting ${m.name}`,`It hit the disaster stop, so the app leaves it alone until ${tloc(st.po.rest[sym])} instead of jumping straight back in.`,'mute'];
   else if(POon&&RANK[g]&&(dir>0?d.a.obos&&d.a.obos.ob:d.a.obos&&d.a.obos.os))A=[`Wait: ${m.name} looks ${dir>0?'overbought':'oversold'}`,`${(dir>0?d.a.obos.ob:d.a.obos.os).join(', ')}. It has already ${dir>0?'risen':'fallen'} a long way, so ${dir>0?'buying':'selling'} now risks it turning straight back. The app waits for it to settle.`,'mute'];
   else if(POon&&RANK[g]&&strat==='reversal'&&(!PHx||PHx.n<6))A=[`Possible turn on ${m.name}, not proven yet`,`${m.name} looks ready to swing back after an ${dir<0?'overbought':'oversold'} move, but the replay found only ${PHx?PHx.n:0} past reversal trades on this market. Not enough to trust it yet.`,'mute'];
   else if(POon&&RANK[g]&&PHx&&PHx.n>=(strat==='reversal'?6:10)&&(PHx.win<poOf(S()).minWin/100||PHx.avg<=0))A=[`Skip ${m.name} for Profit-only`,`Replaying the last ${Math.round(PH.days/7)} weeks: ${PHx.wins} of ${PHx.n} similar ${strat==='reversal'?'reversal trades':PHx===PHd?(dir>0?'buys':'sells'):'trades'} ended in profit, average ${PHx.avg>=0?'+':''}${PHx.avg.toFixed(1)}% of the money committed${PHx.disasters?`, ${PHx.disasters} hit the disaster stop`:''}. Not good enough.`,'mute'];
-  else if(POon&&RANK[g]&&PHh&&PHh.n>=5&&(PHh.avg<0||PHh.win<.55))A=[`Wait: a weak time of day for ${m.name}`,`Profit-only trades opened between ${hmLabel(String(hb*3).padStart(2,'0')+':00')} and ${hmLabel(String((hb*3+3)%24).padStart(2,'0')+':00')} (your time): ${PHh.wins} of ${PHh.n} ended in profit, average ${PHh.avg>=0?'+':''}${PHh.avg.toFixed(1)}%. The app waits for a better time.`,'warn'];
+  else if(POon&&RANK[g]&&PHr&&PHr.n>=4&&PHr.avg<0)A=[`Skip ${m.name} for now`,`It worked over the whole replay, but the last 2 weeks turned negative: ${PHr.wins} of ${PHr.n} similar trades ended in profit, average ${PHr.avg.toFixed(1)}% of the money committed. The app waits until it recovers.`,'mute'];
+  else if(POon&&RANK[g]&&PHh&&PHh.n>=8&&(PHh.avg<0||PHh.win<.55))A=[`Wait: a weak time of day for ${m.name}`,`Profit-only trades opened between ${hmLabel(String(hb*3).padStart(2,'0')+':00')} and ${hmLabel(String((hb*3+3)%24).padStart(2,'0')+':00')} (your time): ${PHh.wins} of ${PHh.n} ended in profit, average ${PHh.avg>=0?'+':''}${PHh.avg.toFixed(1)}%. The app waits for a better time.`,'warn'];
   else if(bench)A=['Skip this market for now',`The ${strat==='rebound'?'rebound method':'method'} has been losing money on ${m.name} lately, so the app is leaving it alone until that changes.`,'mute'];
   else if(!RANK[g])A=['Wait','Nothing worth trading here right now. Most hours have no good trade, and waiting is part of the plan.','mute'];
   else if(flags.length)A=['Wait: big news coming','Prices can jump wildly around major news. The app will look again afterwards.','warn'];
   else if(cr<(S().alertRank||2))A=['Weak signal: better to skip',S().alertRank===3&&cr===2?'Medium confidence only, and your setting is high confidence only.':'The signals only partly agree. Not worth the risk.','mute'];
   else if(PO&&st.po&&st.po.pausedUntil>now())A=['Profit-only paused for today',`The safety net closed all Profit-only trades after they lost ${PO.net}% of the balance together. It starts again ${tloc(st.po.pausedUntil)}.`,'mute'];
   else if(PO&&poOpen>=PO.slots)A=[`Good ${dir>0?'buy':'sell'}, but all ${PO.slots} positions are running`,'Profit-only mode runs at most '+PO.slots+' positions at a time.','warn'];
-  else if(PO&&st.po&&st.po.hold&&!st.po.hold.ok[sym])A=[`Good ${dir>0?'buy':'sell'}: waiting for the next trading period`,`Profits were closed at the morning close time. New positions open once ${m.name} reopens after its daily break (usually 8:35 am for currencies, 9:30 am for gold and oil).`,'mute'];
-  else if(PO&&poPermits<=0)A=[`Good ${dir>0?'buy':'sell'}: waiting for a profit first`,`In Profit-only mode a new position only opens after another closes in profit, or after the profit-close times (${poTimes(PO)}).`,'warn'];
+  else if(PO&&st.po&&st.po.hold&&!st.po.hold.ok[sym])A=[`Good ${dir>0?'buy':'sell'}: waiting for the next trading period`,`Profits were closed at the morning close time. New positions open once ${m.name} reopens after its daily break, at about ${openLabel(reopenAfterBreak(sym))} (your time).`,'mute'];
+  else if(PO&&poPermits<=0)A=[`Good ${dir>0?'buy':'sell'}: waiting for a profit first`,`In Profit-only mode a new position only opens after another closes in profit, or after the profit-close times (${poTimes(PO,rollLabel())}).`,'warn'];
   else if(!PO&&nOpen>=S().maxOpen)A=[`Good ${dir>0?'buy':'sell'}, but you already have ${nOpen} trades open`,'The app keeps your total risk small by limiting open trades.','warn'];
   else A=[`${dir>0?'BUY':'SELL'} now${PO?(strat==='reversal'?' (profit-only, reversal)':' (profit-only)'):strat==='rebound'?' (rebound)':''}`,`${conf} confidence${strat==='rebound'?' · a bounce inside a sideways range':''}`,dir>0?'up':'down'];
   const p={sym,score:sc,grade:g,dir:RANK[g]?dir:0,action:A[0],sub:A[1],cls:A[2],conf,cr,bench,why,warn,flags,price,go:A[2]==='up'||A[2]==='down',ts:now(),strategy:strat};
@@ -203,7 +217,7 @@ function EIOCore(env){
   if(p.mode==='profit'){const P=p.po,amt=x=>money(p.margin*x/100);
    lines.push(`Open one <b>${side}</b> trade on ${m.name} of <b>${u(p.units)}</b> at about ${L(p.entry)}, committing about <b>${money(p.margin)}</b> (${P.margin}% of your balance).`);
    lines.push(`Once it has been up +${P.lock}% (price ${L(p.lockAt)}), <b>lock that profit</b>: if it falls back to +${P.lock}% (about +${amt(P.lock)}), close it. If it keeps rising, the lock <b>trails ${P.trail}% behind the best profit</b>, with no fixed take-profit, so a strong move can keep paying.`);
-   lines.push(`At <b>${poTimes(P)}</b> (your time), close it if it's in profit. If it's losing, keep it open; there is <b>no normal stop loss</b>.`);
+   lines.push(`At <b>${poTimes(P,rollLabel())}</b> (your time), close it if it's in profit. If it's losing, keep it open; there is <b>no normal stop loss</b>.`);
    const H=p.poHist;if(H&&H.x.n){const x=H.x,pc=v=>(v>=0?'+':'')+v.toFixed(1)+'%';
     lines.push(`<b>Past behaviour:</b> replaying the last ${Math.round(H.days/7)} weeks, <b>${x.wins} of ${x.n}</b> similar ${H.side} ended in profit (average ${pc(x.avg)} of the money committed)${x.medHours!=null?`, usually within ${x.medHours<1.5?'an hour':Math.round(x.medHours)+' hours'}`:''}${x.overnight>.05?`; ${Math.round(x.overnight*100)}% of the winners needed to wait overnight`:''}. Deepest dip on the way: ${pc(x.worstDip)}${x.disasters?`; ${x.disasters} hit the disaster stop`:''}.${H.h&&H.h.n>=3?` Opened at this time of day: ${H.h.wins} of ${H.h.n} in profit.`:''}`)}
    lines.push(`<span class="mute">Disaster stop far away at ${L(p.sl)} (−${P.disaster}% of the money committed, about −${amt(P.disaster)}). If all Profit-only trades together are down ${P.net}% of your balance, they are all closed and the strategy rests until midnight.</span>`);
@@ -221,8 +235,8 @@ function EIOCore(env){
   if(p.dir<0)lines.push('<span class="mute">A SELL (also called "short") makes money if the price falls.</span>');
   return lines}
 
- return {leverage,symOpen,kindOf,nextOpen,isWeekendClose,openLabel,KNOWN,DEFAULT_SETTINGS,meta,quoteToUSD,fp,money,tloc,etParts,marketOpen,calendarRisk,sessions,sessionOf,hKey,hLab,WD,etWd,patterns,sigH,activity,hourNow,aiTime,usdStrength,groups,todayPL,openLoss,dayRoom,locked,decide,tapText,grade,RANK}
+ return {rollLabel,reopenAfterBreak,leverage,symOpen,kindOf,nextOpen,isWeekendClose,openLabel,KNOWN,DEFAULT_SETTINGS,meta,quoteToUSD,fp,money,tloc,etParts,marketOpen,calendarRisk,sessions,sessionOf,hKey,hLab,WD,etWd,patterns,sigH,activity,hourNow,aiTime,usdStrength,groups,todayPL,openLoss,dayRoom,locked,decide,tapText,grade,RANK}
 }
-EIOCore.KNOWN=KNOWN;EIOCore.MODES=MODES;EIOCore.MODE_KEYS=MODE_KEYS;EIOCore.modeOf=modeOf;EIOCore.PO_DEFAULT=PO_DEFAULT;EIOCore.poOf=poOf;EIOCore.poTimes=poTimes;EIOCore.DEFAULT_SETTINGS=DEFAULT_SETTINGS;
+EIOCore.KNOWN=KNOWN;EIOCore.MODES=MODES;EIOCore.MODE_KEYS=MODE_KEYS;EIOCore.modeOf=modeOf;EIOCore.PO_DEFAULT=PO_DEFAULT;EIOCore.poOf=poOf;EIOCore.poTimes=poTimes;EIOCore.wallToUTC=wallToUTC;EIOCore.poCutsOn=poCutsOn;EIOCore.DEFAULT_SETTINGS=DEFAULT_SETTINGS;
 if(typeof module!=='undefined')module.exports=EIOCore;else root.EIOCore=EIOCore;
 })(typeof window!=='undefined'?window:globalThis);

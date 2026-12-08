@@ -31,15 +31,17 @@ const st = { data: {}, ai: saved.ai || {}, groups: saved.groups || [], alerts: s
   cash: saved.cash || [], lastTxn: saved.lastTxn ?? null, dayStartAt: saved.dayStartAt || 0,
   sweep: saved.sweep || null,
   spreadSeen: saved.spreadSeen || {},
-  subs: saved.subs || [], targetsHit: saved.targetsHit || {}, pausedUntil: saved.pausedUntil || 0, summaryDay: saved.summaryDay || null, dayKey: saved.dayKey || null, dayStart: saved.dayStart ?? null, account: null, fxUSD: null, lastUpdate: 0, lastBars: 0, errors: [] };
+  po: saved.po || null, subs: saved.subs || [], targetsHit: saved.targetsHit || {}, pausedUntil: saved.pausedUntil || 0, summaryDay: saved.summaryDay || null, dayKey: saved.dayKey || null, dayStart: saved.dayStart ?? null, account: null, fxUSD: null, lastUpdate: 0, lastBars: 0, errors: [] };
 const secret = saved.secret || crypto.randomBytes(32).toString('hex');
 let vapid = saved.vapid || null;
 if (webpush) { if (!vapid) vapid = webpush.generateVAPIDKeys(); webpush.setVapidDetails('mailto:' + (process.env.CONTACT_EMAIL || 'owner@example.com'), vapid.publicKey, vapid.privateKey); }
-let saveT = null;
-function save() { clearTimeout(saveT); saveT = setTimeout(() => {
-  const o = { spreadSeen: st.spreadSeen, sweep: st.sweep, acctKey: ACCT_KEY, cash: st.cash.slice(-500), lastTxn: st.lastTxn, dayStartAt: st.dayStartAt, targetsHit: st.targetsHit, settings, pausedUntil: st.pausedUntil, summaryDay: st.summaryDay, ai: st.ai, groups: st.groups.slice(-200), alerts: st.alerts.slice(0, 100), last: st.last, lastAlert: st.lastAlert, subs: st.subs, dayKey: st.dayKey, dayStart: st.dayStart, secret, vapid };
-  fs.writeFile(FILE + '.tmp', JSON.stringify(o), e => { if (!e) fs.rename(FILE + '.tmp', FILE, () => {}); });
-}, 300); }
+let saveT = null, saveDue = 0;
+function snapshot() { const o = { po: st.po, spreadSeen: st.spreadSeen, sweep: st.sweep, acctKey: ACCT_KEY, cash: st.cash.slice(-500), lastTxn: st.lastTxn, dayStartAt: st.dayStartAt, targetsHit: st.targetsHit, settings, pausedUntil: st.pausedUntil, summaryDay: st.summaryDay, ai: st.ai, groups: st.groups.slice(-200), alerts: st.alerts.slice(0, 100), last: st.last, lastAlert: st.lastAlert, subs: st.subs, dayKey: st.dayKey, dayStart: st.dayStart, secret, vapid }; return o; }
+function writeNow() { clearTimeout(saveT); saveT = null; saveDue = 0; const o = snapshot(); fs.writeFile(FILE + '.tmp', JSON.stringify(o), e => { if (!e) fs.rename(FILE + '.tmp', FILE, () => {}); }); }
+// batch saves for 0.3 s, but never hold one back longer than 2 s while the app is busy
+function save() { const now = Date.now(); if (!saveDue) saveDue = now + 2000; clearTimeout(saveT); if (now >= saveDue) return writeNow(); saveT = setTimeout(writeNow, Math.min(300, saveDue - now)); }
+// on shutdown (e.g. a Render redeploy) write everything straight away
+for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => { try { fs.writeFileSync(FILE, JSON.stringify(snapshot())); } catch (e) {} process.exit(0); });
 save();
 
 const core = EIOCore({ S: () => settings, st });
@@ -47,7 +49,7 @@ const core = EIOCore({ S: () => settings, st });
 const ACCT_KEY = MOCK ? 'mock' : `${process.env.OANDA_ENV === 'live' ? 'live' : 'practice'}:${process.env.OANDA_ACCOUNT_ID || ''}`;
 if (saved.acctKey && saved.acctKey !== ACCT_KEY) {
   for (const g of st.groups) if (!g.closed) { g.closed = true; g.closedAt = Date.now(); g.flags = { ...(g.flags || {}), closedBy: 'belonged to the previous account' }; }
-  st.dayKey = null; st.dayStart = null; st.pausedUntil = 0; st.cash = []; st.lastTxn = null; st.targetsHit = {}; st.last = {}; st.lastAlert = {};
+  st.po = null; st.dayKey = null; st.dayStart = null; st.pausedUntil = 0; st.cash = []; st.lastTxn = null; st.targetsHit = {}; st.last = {}; st.lastAlert = {};
   if (process.env.OANDA_ENV === 'live') settings.autoTrade = false;
 }
 const broker = MOCK ? new MockOanda({ known: EIOCore.KNOWN }) : new Oanda({ token: process.env.OANDA_TOKEN, accountId: process.env.OANDA_ACCOUNT_ID, env: process.env.OANDA_ENV });
@@ -123,14 +125,17 @@ async function refreshMarkets() {
         if (!bars) throw err; d.rawFull = Date.now();
       }
       d.raw = bars;
+      // decisions use finished candles only (OANDA also sends the one still forming); the forming one is kept for the chart
+      const last = bars[bars.length - 1]; d.forming = last && last.complete === false ? last : null;
+      if (d.forming) bars = bars.slice(0, -1);
       if (bars.length < 900) throw new Error('Not enough price history from the broker');
       // Use the real gap only while the market is open (weekend quotes are very wide); otherwise the usual gap seen when open.
       const pr = prices[sym], openNow = st.openBySym ? st.openBySym[sym] !== false : st.marketOpenNow !== false; st.spreadSeen = st.spreadSeen || {};
       if (openNow && pr && pr.spread > 0) st.spreadSeen[sym] = st.spreadSeen[sym] ? st.spreadSeen[sym] * .9 + pr.spread * .1 : pr.spread;
-      d.liveSpread = openNow && pr ? pr.spread : null;
+      d.liveSpread = openNow && pr ? pr.spread : null; if (pr && pr.mid) { d.px = pr.mid; d.pxAt = Date.now(); }
       d.spread = st.spreadSeen[sym] || (EIOCore.KNOWN[sym] && EIOCore.KNOWN[sym].spread) || (pr ? pr.spread : 0);
       const P = EIOCore.poOf(settings);
-      d.a = E.analyze(bars, { minRank: 2, spread: d.spread || 0, po: { ...P, lev: core.leverage(sym), rebound: !!settings.rebound, reversal: settings.reversal !== false, tzMin, closeMins: P.closeTimes.map(x => { const [h, m] = x.split(':').map(Number); return h * 60 + m; }) } });
+      d.a = E.analyze(bars, { minRank: 2, spread: d.spread || 0, po: { ...P, lev: core.leverage(sym), rebound: !!settings.rebound, reversal: settings.reversal !== false, tzMin, cutIn } });
       d.pat = core.patterns(d.a); d.err = null; d.ts = Date.now();
       d.failSince = null;
     } catch (e) {
@@ -179,6 +184,7 @@ async function placeTrade(sym, seenEntry, auto) {
   tradeLock = true;
   try {
     await refreshAccount();
+    try { const pr = (await broker.pricing([sym]))[sym]; if (pr && pr.mid && st.data[sym]) { st.data[sym].px = pr.mid; st.data[sym].tradeable = pr.tradeable !== false; } } catch (e) {}
     const p = core.decide(sym);
     if (!p || !p.go) throw new Error(p ? `Not placing: ${p.action}. ${p.sub}` : 'No current plan for this market');
     if (seenEntry && Math.abs(p.entry - seenEntry) > .3 * p.risk) throw new Error('The price has moved since you looked. Please review the new plan and tap again.');
@@ -188,18 +194,19 @@ async function placeTrade(sym, seenEntry, auto) {
       if (LIVE) throw new Error('Profit-only trades work on the practice account only.');
       if (core.groups().filter(x => x.mode === 'profit').length >= PO.slots) throw new Error(`All ${PO.slots} Profit-only positions are already running.`);
       if (!st.po || st.po.permits <= 0) throw new Error('Waiting for a Profit-only trade to close in profit before opening another.');
+      if (st.po.rest && st.po.rest[sym] > Date.now()) throw new Error(`Resting this market after a disaster stop until ${core.tloc(st.po.rest[sym])}.`);
       if (st.po.hold && !st.po.hold.ok[sym]) throw new Error('Profits were closed at the morning close time. New positions open once this market reopens after its daily break.');
     } else if (core.groups().length >= settings.maxOpen) throw new Error('You already have the maximum number of open trades.');
     if (core.locked()) throw new Error('Daily loss limit reached. No new trades today.');
     const m = core.meta(sym), ids = [];
     const legs = p.half >= 1 ? [[p.half, p.tp1], [p.half, p.tp2]] : [[p.units, p.tp1]];
-    let fill = null;
+    let fill = null; const filled = [];
     for (const [u, tp] of legs) {
-      try { const r = await broker.marketOrder(sym, p.dir * u, p.sl, tp, `EIO ${p.conf} ${p.dir > 0 ? 'buy' : 'sell'}`); ids.push(r.tradeId); fill = fill ?? r.price; }
+      try { const r = await broker.marketOrder(sym, p.dir * u, p.sl, tp, `EIO ${p.conf} ${p.dir > 0 ? 'buy' : 'sell'}`); ids.push(r.tradeId); filled.push(u); fill = fill ?? r.price; }
       catch (e) { if (!ids.length) throw e; noteErr('Second half not placed: ' + e.message); }
     }
     if (PO) st.po.permits--;
-    const g = { id: crypto.randomBytes(6).toString('hex'), sym, dir: p.dir, ...(PO ? { mode: 'profit', margin: p.margin, po: PO, lockAt: p.lockAt, locked: false, peak: 0 } : {}), units: legs.reduce((a, l) => a + l[0], 0), entry: fill ?? p.entry, sl: p.sl, tp1: p.tp1, tp2: legs.length > 1 ? p.tp2 : p.tp1,
+    const g = { id: crypto.randomBytes(6).toString('hex'), sym, dir: p.dir, ...(PO ? { mode: 'profit', margin: p.margin, po: PO, lockAt: p.lockAt, locked: false, peak: 0 } : {}), units: filled.reduce((a, u) => a + u, 0), entry: fill ?? p.entry, sl: p.sl, tp1: p.tp1, tp2: filled.length > 1 ? p.tp2 : p.tp1,
       riskAmt: p.riskAmt, conf: p.conf, strategy: p.strategy || 'trend', score: Math.round(p.score), plannedEntry: p.entry, spread: st.data[sym]?.liveSpread ?? null, riskPct: PO ? PO.margin * PO.disaster / 100 : settings.risk, why: p.why.slice(0, 3), warn: p.warn.slice(0, 3), tradeIds: ids, openedAt: Date.now(), beMoved: false, closed: false, flags: {}, auto: !!auto, pl: 0 };
     st.groups.push(g); save();
     if (PO) await notify(`${auto ? 'Auto-trade' : 'Trade'} placed (profit-only): ${p.dir > 0 ? 'BUY' : 'SELL'} ${m.name}`, `${g.units.toLocaleString('en-AU')} ${m.unit} at ${core.fp(g.entry)}, committing about ${core.money(p.margin)}. Profit lock at +${PO.lock}%, then trailing ${PO.trail}% behind the best profit (no fixed take-profit). No normal stop; disaster stop ${core.fp(g.sl, g.entry)}.`, { sym, kind: 'placed', dir: p.dir });
@@ -212,7 +219,7 @@ async function closeGroup(g, why) {
   g.flags.closedBy = why; save();
 }
 async function manageTrades() {
-  const open = await broker.openTrades(); const openIds = new Set(open.map(t => t.id));
+  const open = await withRetry(() => broker.openTrades()); const openIds = new Set(open.map(t => t.id));
   // trades in the OANDA account that the app did not open (e.g. placed in the OANDA app): shown, never managed
   const mine = new Set(st.groups.flatMap(g => g.tradeIds)); st.others = open.filter(t => !mine.has(t.id));
   for (const t of st.others) if (t.sl == null && !st.lastAlert['nostop:' + t.id]) {
@@ -222,7 +229,7 @@ async function manageTrades() {
   }
   for (const g of core.groups()) {
     const m = core.meta(g.sym), alive = g.tradeIds.filter(id => openIds.has(id));
-    g.live = open.filter(t => g.tradeIds.includes(t.id)).map(t => ({ id: t.id, units: t.units, upl: t.upl, sl: t.sl, tp: t.tp, margin: t.margin }));
+    g.live = open.filter(t => g.tradeIds.includes(t.id)).map(t => ({ id: t.id, units: t.units, upl: t.upl + (t.fin || 0), fin: t.fin || 0, sl: t.sl, tp: t.tp, margin: t.margin })); // profit/loss includes overnight financing
     if (g.mode === 'profit' && alive.length) {
       const NP = EIOCore.poOf(settings); // current settings apply to open trades too (a lock already set is never loosened)
       const upl = g.live.reduce((a, t) => a + (t.upl || 0), 0), lockAmt = g.margin * NP.lock / 100;
@@ -253,7 +260,8 @@ async function manageTrades() {
     }
     if (!alive.length) {
       let pl = 0; g.exits = [];
-      for (const id of g.tradeIds) { try { const t = await broker.trade(id); pl += t.realizedPL; g.exits.push({ id, price: t.closePrice, pl: t.realizedPL }); } catch (e) {} }
+      let fin = 0; for (const id of g.tradeIds) { try { const t = await broker.trade(id); const f = t.financing || 0; pl += t.realizedPL + f; fin += f; g.exits.push({ id, price: t.closePrice, pl: t.realizedPL + f }); } catch (e) {} }
+      g.financing = fin; // overnight holding costs (or credits), included in the result
       // how it closed: compare each exit with the stop / targets (within a quarter of the stop distance)
       const near = (a, b) => a != null && b != null && Math.abs(a - b) <= Math.abs(g.entry - g.sl) * .25;
       if (g.mode === 'profit') { const tol = Math.abs(g.entry * (g.lockPct || EIOCore.poOf(settings).lock) / 100 / core.leverage(g.sym)) * .25;
@@ -261,6 +269,7 @@ async function manageTrades() {
       else g.how = g.flags.closedBy || g.exits.map(x => near(x.price, g.tp2) || near(x.price, g.tp1) ? 'target' : g.beMoved && near(x.price, g.entry) ? 'stop at entry' : near(x.price, g.sl) ? 'stop loss' : 'other').join(' + ');
       g.R = g.riskAmt ? pl / g.riskAmt : null;
       g.closed = true; g.closedAt = Date.now(); g.pl = pl;
+      if (g.mode === 'profit' && pl < 0 && st.po && /disaster/.test(g.how || '')) { st.po.rest = st.po.rest || {}; st.po.rest[g.sym] = nextCutAfter(Date.now()); } // rest that market until the next profit-close time
       if (g.mode === 'profit' && pl > 0 && st.po) st.po.permits = Math.min(st.po.permits + 1, g.po.slots - core.groups().filter(x => x.mode === 'profit').length); // a profit frees its slot for a new trade
       save();
       const how = g.mode === 'profit' ? ` (${g.how})` : g.flags.closedBy ? ` (${g.flags.closedBy})` : pl > 0 ? '' : ' — the stop loss did its job and kept the loss small';
@@ -268,9 +277,9 @@ async function manageTrades() {
       continue;
     }
     if (g.mode === 'profit') continue; // no time stop or early close on a turn: Profit-only trades wait for a profit
-    if (Date.now() - g.openedAt > 24 * 36e5 && !g.flags.time) {
-      g.flags.time = 1; await closeGroup(g, 'closed after 24 hours as planned');
-      await notify(`Closing ${m.name} after 24 hours`, 'It didn\'t reach the stop or the target in time, so the app closed it as planned.', { sym: g.sym, kind: 'time' });
+    if (Date.now() - g.openedAt > 24 * 36e5 && st.openBySym?.[g.sym] !== false) { // keeps trying each check until it is closed (e.g. if the first try hit a closed market)
+      await closeGroup(g, 'closed after 24 hours as planned');
+      if (!g.flags.time) { g.flags.time = 1; save(); await notify(`Closing ${m.name} after 24 hours`, 'It didn\'t reach the stop or the target in time, so the app closed it as planned.', { sym: g.sym, kind: 'time' }); }
     }
     const p = st.data[g.sym]?.plan;
     if (p && p.dir === -g.dir && p.cr >= 2 && !g.flags.flip) {
@@ -293,8 +302,16 @@ function tzMin(t) {
 }
 // profit-close times (local): winners are closed at each, then empty slots can be refilled until the next one
 function localHM(t) { const f = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: settings.tz, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(t)).map(x => [x.type, x.value])); return { date: `${f.year}-${f.month}-${f.day}`, hm: `${f.hour}:${f.minute}` }; }
-function poCut(t = Date.now()) { const times = [...EIOCore.poOf(settings).closeTimes].sort(), { date, hm } = localHM(t), past = times.filter(x => x <= hm);
-  return past.length ? `${date} ${past[past.length - 1]}` : `${localHM(t - 864e5).date} ${times[times.length - 1]}`; }
+// the latest profit-close moment at or before t (midnight, or just before the New York close): its key and kind
+function poCutAt(t = Date.now()) { const P = EIOCore.poOf(settings), c = [...EIOCore.poCutsOn(settings.tz, t - 864e5, P), ...EIOCore.poCutsOn(settings.tz, t, P)].filter(x => x.t <= t).pop();
+  return c ? { key: String(c.t), kind: c.kind } : { key: 'none', kind: null }; }
+const poCut = t => poCutAt(t).key;
+function nextCutAfter(t) { const P = EIOCore.poOf(settings); const c = [...EIOCore.poCutsOn(settings.tz, t, P), ...EIOCore.poCutsOn(settings.tz, t + 864e5, P)].find(x => x.t > t); return c ? c.t : t + 864e5; }
+// for the replay: which profit-close moment (if any) falls inside [t0, t1)
+const cutCache = new Map();
+function cutIn(t0, t1) { const day = Math.floor(t0 / 864e5); let list = cutCache.get(settings.tz + day);
+  if (!list) { const P = EIOCore.poOf(settings); list = [...EIOCore.poCutsOn(settings.tz, t0 - 864e5, P), ...EIOCore.poCutsOn(settings.tz, t0, P), ...EIOCore.poCutsOn(settings.tz, t0 + 864e5, P)]; if (cutCache.size > 5000) cutCache.clear(); cutCache.set(settings.tz + day, list); }
+  const c = list.find(x => x.t >= t0 && x.t < t1); return c ? c.kind : null; }
 function poReset() { const P = EIOCore.poOf(settings); st.po = { cut: poCut(), permits: Math.max(0, P.slots - poGroups().length), pausedUntil: st.po?.pausedUntil || 0 }; }
 async function poCheck() {
   const list = poGroups(); if (settings.strategy !== 'profit' && !list.length) return;
@@ -302,9 +319,9 @@ async function poCheck() {
   if (st.po.cut !== poCut()) { // a profit-close time (midnight, 8:25 am): close everything in profit, then refill the empty slots
     let closed = 0, sum = 0;
     for (const g of list) { const u = poUpl(g), open = st.openBySym ? st.openBySym[g.sym] !== false : true;
-      if (u > 0 && open) { await closeGroup(g, `${localHM(Date.now()).hm < '01:00' ? 'midnight' : 'scheduled'} close: closed in profit`); closed++; sum += u; } }
-    const hm = st.po.cut === 'old' ? '' : poCut().slice(11);
-    st.po.hold = hm && hm !== '00:00' ? { at: Date.now(), closed: {}, ok: {} } : null; // after 8:25 am: wait for the next trading period
+      if (u > 0 && open) { await closeGroup(g, `${poCutAt().kind === 'midnight' ? 'midnight' : 'morning'} close: closed in profit`); closed++; sum += u; } }
+    const kind = st.po.cut === 'old' ? null : poCutAt().kind;
+    st.po.hold = kind === 'morning' ? { at: Date.now(), closed: {}, ok: {} } : null; // after the morning close: wait for the next trading period
     st.po.cut = poCut(); st.po.permits = Math.max(0, P.slots - (list.length - closed)); save();
     if (closed) await notify('Profit-only: profits closed', `Closed ${closed} trade${closed > 1 ? 's' : ''} in profit (about +${core.money(sum)}). ${list.length - closed} losing trade${list.length - closed === 1 ? '' : 's'} kept open. Up to ${st.po.permits} new position${st.po.permits === 1 ? '' : 's'} can open ${st.po.hold ? 'once markets reopen after the daily break' : 'now'}.`, { kind: 'info' });
   }
@@ -333,7 +350,7 @@ function autoBlock(sym) {
   if (settings.strategy === 'profit') { if (st.po && st.po.pausedUntil > Date.now()) return `Profit-only is resting until ${core.tloc(st.po.pausedUntil)} after the safety net closed its trades.`; }
   else if (Date.now() < st.pausedUntil) return `Auto-trading is paused until ${core.tloc(st.pausedUntil)} after ${settings.lossPause} losses in a row.`;
   if (settings.strategy !== 'profit' && settings.maxPerDay && autoToday() >= settings.maxPerDay) return `Already placed ${settings.maxPerDay} automatic trades today (your daily maximum).`;
-  if (settings.goodSessions) {
+  if (settings.goodSessions && settings.strategy !== 'profit') { // Profit-only uses its own time-of-day check from its replay
     const s = core.sessionOf(Date.now()), r = (st.data[sym]?.pat?.sessions || []).find(x => x.k === s);
     if (r && r.n >= 5 && r.avg < 0) return `Signals on ${core.meta(sym).name} have lost money during the ${s} session lately, so the app waits for a better session.`;
   }
@@ -410,7 +427,7 @@ async function payYourself(now) {
 async function dailySummary() {
   const now = Date.now(), h = +new Date(now).toLocaleString('en-US', { timeZone: settings.tz, hour: 'numeric', hourCycle: 'h23' }) % 24;
   const hour = settings.summaryHour < 0 ? 7 : settings.summaryHour;
-  if (h !== hour || st.summaryDay === localDay()) return;
+  if (h < hour || st.summaryDay === localDay()) return; // also sent later in the day if the app was down at that hour
   st.summaryDay = localDay(); save();
   if (settings.summaryHour < 0) { const wd0 = new Date(now).toLocaleDateString('en-US', { timeZone: settings.tz, weekday: 'short' }); if (wd0 === 'Mon') await payYourself(now); return; }
   const y = now - 24 * 36e5, a = st.account, open = core.groups().length;
@@ -423,10 +440,10 @@ async function dailySummary() {
 function statementCSV(kind) {
   const now = Date.now(), list = closedIn(kind, kind === 'all' ? null : keyOf[kind](now)).sort((a, b) => a.closedAt - b.closedAt);
   const ccy = st.account ? st.account.currency : 'AUD', q = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
-  const rows = [['Opened', 'Closed', 'Market', 'Side', 'Strategy', 'Confidence', 'Score', 'Units', 'Planned entry', 'Filled at', 'Stop', 'Target 1', 'Target 2', 'Exit price(s)', 'How it closed', 'Risk %', 'Amount risked', 'Result in R', 'Opened by', 'Reasons', 'Warnings', `Result (${ccy})`].map(q).join(',')];
+  const rows = [['Opened', 'Closed', 'Market', 'Side', 'Strategy', 'Confidence', 'Score', 'Units', 'Planned entry', 'Filled at', 'Stop', 'Target 1', 'Target 2', 'Exit price(s)', 'How it closed', 'Risk %', 'Amount risked', 'Result in R', 'Opened by', 'Reasons', 'Warnings', `Financing (${ccy})`, `Result (${ccy})`].map(q).join(',')];
   const px = v => v == null ? '' : (+v).toFixed(v >= 100 ? 2 : v >= 10 ? 3 : 5);
   const fmtT = t => new Date(t).toLocaleString('en-AU', { timeZone: settings.tz, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false });
-  for (const g of list) rows.push([fmtT(g.openedAt), fmtT(g.closedAt), core.meta(g.sym).name, g.dir > 0 ? 'Buy' : 'Sell', g.strategy || '', g.conf || '', g.score ?? '', g.units, px(g.plannedEntry), px(g.entry), px(g.sl), px(g.tp1), px(g.tp2), (g.exits || []).map(x => px(x.price)).join(' / '), g.how || '', g.riskPct ?? '', g.riskAmt != null ? g.riskAmt.toFixed(2) : '', g.R != null ? g.R.toFixed(2) : (g.riskAmt ? (g.pl / g.riskAmt).toFixed(2) : ''), g.auto ? 'Auto-trading' : 'You', (g.why || []).join('; '), (g.warn || []).join('; '), (g.pl || 0).toFixed(2)].map(q).join(','));
+  for (const g of list) rows.push([fmtT(g.openedAt), fmtT(g.closedAt), core.meta(g.sym).name, g.dir > 0 ? 'Buy' : 'Sell', g.strategy || '', g.conf || '', g.score ?? '', g.units, px(g.plannedEntry), px(g.entry), px(g.sl), px(g.tp1), px(g.tp2), (g.exits || []).map(x => px(x.price)).join(' / '), g.how || '', g.riskPct ?? '', g.riskAmt != null ? g.riskAmt.toFixed(2) : '', g.R != null ? g.R.toFixed(2) : (g.riskAmt ? (g.pl / g.riskAmt).toFixed(2) : ''), g.auto ? 'Auto-trading' : 'You', (g.why || []).join('; '), (g.warn || []).join('; '), (g.financing || 0).toFixed(2), (g.pl || 0).toFixed(2)].map(q).join(','));
   const cash = cashIn(kind, kind === 'all' ? null : keyOf[kind](now));
   if (cash.length) { rows.push('', [q('Deposits and withdrawals (not profit or loss)')].join(',')); for (const c of cash) rows.push([q(fmtT(c.t)), '', q(c.amount >= 0 ? 'Deposit' : 'Withdrawal'), '', '', '', '', '', '', '', c.amount.toFixed(2)].join(',')); }
   const s = stats(list);
@@ -438,49 +455,61 @@ function markSeen(sym) { const p = st.data[sym]?.plan; if (p) st.last[sym] = { c
 
 // ---------- main loop ----------
 let busy = false;
+// a phase that fails (e.g. OANDA slow to answer) is reported and the rest of the check still runs
+async function phase(name, fn) { try { await fn(); return true; } catch (e) { noteErr(`${name}: ${e.message}`); return false; } }
 async function tick(force) {
   if (busy) return; busy = true;
   try {
     const forceOpen = MOCK && !process.env.MOCK_CLOSED;
-    st.openBySym = Object.fromEntries(settings.watch.map(s => [s, forceOpen || core.marketOpen(null, s)]));
-    const open = forceOpen || Object.values(st.openBySym).some(Boolean); st.marketOpenNow = open;
     if (MOCK) broker.advance && broker.advance();
-    await refreshAccount();
+    const acctOk = await phase('Account', () => withRetry(refreshAccount));
+    // market hours, then the broker's own "tradeable" flag (catches holidays and unscheduled pauses)
+    await phase('Prices', async () => { const pr = await withRetry(() => broker.pricing(settings.watch)); st.tradeable = Object.fromEntries(Object.entries(pr).map(([k, v]) => [k, v.tradeable !== false])); });
+    st.openBySym = Object.fromEntries(settings.watch.map(s => [s, forceOpen || (core.marketOpen(null, s) && !(st.tradeable && st.tradeable[s] === false))]));
+    const open = forceOpen || Object.values(st.openBySym).some(Boolean); st.marketOpenNow = open;
     const due = force || MOCK || Date.now() - st.lastBars >= REFRESH_MIN * 6e4;
     const noData = settings.watch.some(sym => !st.data[sym] || !st.data[sym].a);
-    if ((open && due) || force || (noData && Date.now() - st.lastBars >= 6e4)) await refreshMarkets(); // weekends: still load Friday's prices once
+    if ((open && due) || force || (noData && Date.now() - st.lastBars >= 6e4)) await phase('Markets', refreshMarkets); // weekends: still load Friday's prices once
     applyTargetMode(); for (const sym of settings.watch) core.decide(sym);
-    await manageTrades(); await poCheck();
+    const tradesOk = await phase('Open trades', manageTrades);
+    if (tradesOk) await phase('Profit-only', poCheck);
     for (const sym of settings.watch) core.decide(sym); // groups may have changed
-    if (open) {
-      const prio = sym => { const p = st.data[sym]?.plan, bt = st.data[sym]?.a?.bt, h = p?.poHist?.x; if (p?.mode === 'profit') return (p.cr * 10) + (h && h.n >= 10 ? Math.max(-5, Math.min(5, h.avg / 2)) : 0); return (p ? p.cr * 10 : 0) + (bt && bt.n >= 15 ? Math.max(-5, Math.min(5, bt.avgR * 5)) : 0); };
-      // Profit-only with auto-trading: any market that still passes every check can fill a free position, not just brand-new signals,
-      // so after profits are banked (close times, profit lock) a still-good opportunity is reopened straight away
-      const poAuto = settings.strategy === 'profit' && settings.autoTrade && !LIVE;
-      const ready = sym => { const p = st.data[sym]?.plan; return !!(poAuto && p && p.go && p.mode === 'profit' && p.cr >= settings.alertRank); };
-      const fresh = settings.watch.filter(sym => isFresh(sym) || ready(sym)).sort((a, b) => prio(b) - prio(a)); // best expected payoff first
-      for (const sym of settings.watch) if (!fresh.includes(sym)) markSeen(sym);
-      for (const sym of fresh) {
-        const ai = st.ai[sym]; if (process.env.ANTHROPIC_API_KEY && (!ai || Date.now() - ai.ts > 36e5)) await research(sym);
-        core.decide(sym); const isNew = isFresh(sym), again = !isNew && ready(sym); markSeen(sym); if (!isNew && !again) continue;
-        const la = st.lastAlert[sym], p = st.data[sym].plan, m = core.meta(sym);
-        if (again) { // reopening a still-good opportunity: quietly, no repeat alerts
-          if (autoBlock(sym)) continue;
-          try { await placeTrade(sym, null, true); } catch (e) { log('reopen skipped', sym, e.message); }
-          core.decide(sym); continue;
+    if (open && acctOk && tradesOk) await phase('Auto-trading', async () => {
+        const prio = sym => { const p = st.data[sym]?.plan, bt = st.data[sym]?.a?.bt, h = p?.poHist?.x; if (p?.mode === 'profit') return (p.cr * 10) + (h && h.n >= 10 ? Math.max(-5, Math.min(5, h.avg / 2)) : 0); return (p ? p.cr * 10 : 0) + (bt && bt.n >= 15 ? Math.max(-5, Math.min(5, bt.avgR * 5)) : 0); };
+        // Profit-only with auto-trading: any market that still passes every check can fill a free position, not just brand-new signals,
+        // so after profits are banked (close times, profit lock) a still-good opportunity is reopened straight away
+        const poAuto = settings.strategy === 'profit' && settings.autoTrade && !LIVE;
+        const ready = sym => { const p = st.data[sym]?.plan; return !!(poAuto && p && p.go && p.mode === 'profit' && p.cr >= settings.alertRank); };
+        const fresh = settings.watch.filter(sym => isFresh(sym) || ready(sym)).sort((a, b) => prio(b) - prio(a)); // best expected payoff first
+        for (const sym of settings.watch) if (!fresh.includes(sym)) markSeen(sym);
+        for (const sym of fresh) {
+          const ai = st.ai[sym]; if (process.env.ANTHROPIC_API_KEY && (!ai || Date.now() - ai.ts > 36e5)) await research(sym);
+          core.decide(sym); const isNew = isFresh(sym), again = !isNew && ready(sym); markSeen(sym); if (!isNew && !again) continue;
+          const la = st.lastAlert[sym], p = st.data[sym].plan, m = core.meta(sym);
+          if (again) { // reopening a still-good opportunity: quietly, no repeat alerts
+            if (autoBlock(sym)) continue;
+            try { await placeTrade(sym, null, true); } catch (e) { log('reopen skipped', sym, e.message); }
+            core.decide(sym); continue;
+          }
+          if (la && la.dir === p.dir && Date.now() - la.t < 2 * 36e5 && !MOCK) continue;
+          st.lastAlert[sym] = { dir: p.dir, t: Date.now() };
+          const blocked = settings.autoTrade && !LIVE ? autoBlock(sym) : null;
+          if (settings.autoTrade && !LIVE && !blocked) { try { await placeTrade(sym, null, true); } catch (e) { await notify(`Auto-trade skipped: ${m.name}`, e.message, { sym, kind: 'skip', silent: true }); } }
+          else if (blocked) await notify(`Skipped: ${p.dir > 0 ? 'BUY' : 'SELL'} ${m.name}`, `${blocked} No trade placed.`, { sym, kind: 'skip', silent: true });
+          else await notify(`${p.dir > 0 ? 'BUY' : 'SELL'} ${m.name} now · ${p.conf} confidence`, `${p.why.slice(0, 2).join('. ')}. Open the app and tap "Place this trade" — it sets the stop and targets for you.`, { sym, kind: 'signal', dir: p.dir });
         }
-        if (la && la.dir === p.dir && Date.now() - la.t < 2 * 36e5 && !MOCK) continue;
-        st.lastAlert[sym] = { dir: p.dir, t: Date.now() };
-        const blocked = settings.autoTrade && !LIVE ? autoBlock(sym) : null;
-        if (settings.autoTrade && !LIVE && !blocked) { try { await placeTrade(sym, null, true); } catch (e) { await notify(`Auto-trade skipped: ${m.name}`, e.message, { sym, kind: 'skip', silent: true }); } }
-        else if (blocked) await notify(`Skipped: ${p.dir > 0 ? 'BUY' : 'SELL'} ${m.name}`, `${blocked} No trade placed.`, { sym, kind: 'skip', silent: true });
-        else await notify(`${p.dir > 0 ? 'BUY' : 'SELL'} ${m.name} now · ${p.conf} confidence`, `${p.why.slice(0, 2).join('. ')}. Open the app and tap "Place this trade" — it sets the stop and targets for you.`, { sym, kind: 'signal', dir: p.dir });
-      }
-    }
-    await checkLossPause(); await checkTargets(); applyTargetMode(); for (const sym of settings.watch) core.decide(sym); await dailySummary();
-    st.lastUpdate = Date.now(); save();
+    });
+    await phase('Daily checks', async () => { await checkLossPause(); await checkTargets(); applyTargetMode(); for (const sym of settings.watch) core.decide(sym); await dailySummary(); });
+    await watchOutage(acctOk && tradesOk);
+    if (acctOk && tradesOk) st.lastUpdate = Date.now(); save();
   } catch (e) { noteErr(e.message); }
   finally { busy = false; }
+}
+// tell the phone when OANDA can't be reached for more than 5 minutes, and when it's back
+async function watchOutage(ok) {
+  if (ok) { if (st.outAlerted) await notify('Connected to OANDA again', 'The app is managing your trades again.', { kind: 'info' }); st.outSince = 0; st.outAlerted = false; return; }
+  st.outSince = st.outSince || Date.now();
+  if (!st.outAlerted && Date.now() - st.outSince > 5 * 6e4) { st.outAlerted = true; await notify("Can't reach OANDA", 'For more than 5 minutes the app could not read your account or trades. Stops and profit locks already set at OANDA still protect your trades. The app keeps retrying.', { kind: 'pause' }); }
 }
 
 // ---------- state for the app ----------
@@ -488,6 +517,7 @@ function chartFor(sym) {
   const d = st.data[sym]; if (!d || !d.a) return null; const a = d.a, out = {}; let N = 200; // 15m: ~2 days, 1h: ~8 days, 4h: ~33 days of history to slide back through
   const pack = (bars, e20, e50, extra) => { const s0 = Math.max(0, bars.length - N); return { b: bars.slice(s0).map(x => [x.t, x.o, x.h, x.l, x.c]), e20: e20.slice(s0), e50: e50.slice(s0), ...(extra ? extra(s0) : {}) }; };
   out['15m'] = pack(a.bars, a.e20, a.e50, s0 => ({ sc: a.scores.slice(s0).map(x => x ? [Math.round(x.score), +x.rsi.toFixed(0), +x.adx.toFixed(0), x.atr] : null) }));
+  if (d.forming) { const f = d.forming, o = out['15m']; o.b.push([f.t, f.o, f.h, f.l, f.c]); o.e20.push(NaN); o.e50.push(NaN); o.sc.push(null); } // the candle still forming: shown, not used for decisions
   out['1h'] = pack(a.H1.bars, a.h1e20, a.h1e50); out['4h'] = pack(a.H4.bars, a.h4e20, a.h4e50);
   const t0 = out['15m'].b[0][0]; out.marks = a.bt.trades.filter(t => t.t >= t0).map(t => [t.t, t.dir, +t.R.toFixed(2), 'trend']);
   if (settings.rebound && a.reb) out.marks.push(...a.reb.bt.trades.filter(t => t.t >= t0).map(t => [t.t, t.dir, +t.R.toFixed(2), 'rebound']));
@@ -506,8 +536,8 @@ function tradeView(g) {
 function stateJSON() {
   const markets = settings.watch.map(sym => {
     const d = st.data[sym] || {}, m = core.meta(sym), a = d.a, p = d.plan;
-    let price = null, chg = null; if (a) { const c = a.s.c, n = a.n; price = c[n - 1]; chg = (c[n - 1] / c[Math.max(0, n - 97)] - 1) * 100; }
-    const sOpen = (MOCK && !process.env.MOCK_CLOSED) || core.marketOpen(null, sym);
+    let price = null, chg = null; if (a) { const c = a.s.c, n = a.n; price = d.px || c[n - 1]; chg = (price / c[Math.max(0, n - 96)] - 1) * 100; }
+    const sOpen = (MOCK && !process.env.MOCK_CLOSED) || (core.marketOpen(null, sym) && !(st.tradeable && st.tradeable[sym] === false));
     return { open: sOpen, opensLabel: sOpen ? null : core.openLabel(core.nextOpen(null, sym)), sym, name: m.name, unit: m.unit, fx: m.fx, price, chg, err: d.err || null, ts: d.ts || null, spread: d.spread,
       plan: p || null, tap: p && p.go ? core.tapText(p) : null,
       bt: a ? { n: a.bt.n, winRate: a.bt.winRate, avgR: a.bt.avgR, pf: isFinite(a.bt.pf) ? a.bt.pf : 99, maxDD: a.bt.maxDD, days: a.bt.days } : null,
@@ -523,7 +553,7 @@ function stateJSON() {
   const mOpen = (MOCK && !process.env.MOCK_CLOSED) || core.marketOpen(), nOpen = mOpen ? null : Math.min(...settings.watch.map(s => core.nextOpen(null, s)));
   const marketInfo = { open: mOpen, nextOpen: nOpen, nextOpenLabel: nOpen ? core.openLabel(nOpen) : null, weekend: !mOpen && core.isWeekendClose() };
   const P = EIOCore.poOf(settings), pol = poGroups();
-  const po = { on: settings.strategy === 'profit', ...P, open: pol.length, permits: st.po ? st.po.permits : P.slots, pausedUntil: st.po && st.po.pausedUntil > Date.now() ? st.po.pausedUntil : 0, hold: !!(st.po && st.po.hold), openPL: pol.reduce((a, g) => a + poUpl(g), 0) };
+  const po = { on: settings.strategy === 'profit', ...P, open: pol.length, permits: st.po ? st.po.permits : P.slots, pausedUntil: st.po && st.po.pausedUntil > Date.now() ? st.po.pausedUntil : 0, hold: !!(st.po && st.po.hold), rollLabel: core.rollLabel(), openPL: pol.reduce((a, g) => a + poUpl(g), 0) };
   return { po, marketInfo, sweep, plan: targetPlan(), perf: performance(), auto, mock: MOCK, live: LIVE, news: !!process.env.ANTHROPIC_API_KEY, push: !!webpush, settings, account: acct, marketOpen: (MOCK && !process.env.MOCK_CLOSED) || core.marketOpen(), sessions: core.sessions(), lastUpdate: st.lastUpdate,
     others: (st.others || []).map(t => ({ ...t, name: core.meta(t.sym).name, unit: core.meta(t.sym).unit })), brokerOpen: (st.others || []).length + core.groups().reduce((a, g) => a + (g.live ? g.live.length : g.tradeIds.length), 0),
     markets, groups: core.groups().map(tradeView), history: st.groups.filter(g => g.closed).slice(-20).reverse(), alerts: st.alerts.slice(0, 50), errors: st.errors.slice(0, 5), known: Object.keys(EIOCore.KNOWN).map(k => ({ sym: k, name: EIOCore.KNOWN[k].name })) };
@@ -542,8 +572,10 @@ const server = http.createServer(async (req, res) => {
   res.setHeader('X-Frame-Options', 'DENY'); res.setHeader('X-Content-Type-Options', 'nosniff'); res.setHeader('Referrer-Policy', 'no-referrer');
   try {
     if (p === '/api/login' && req.method === 'POST') {
-      const ip = req.headers['x-forwarded-for']?.split(',')[0] || req.socket.remoteAddress, f = fails.get(ip) || { n: 0, t: 0 };
-      if (f.n >= 5 && Date.now() - f.t < 15 * 6e4) return send(res, 429, { error: 'Too many attempts. Try again in 15 minutes.' });
+      // the last address in X-Forwarded-For is the one added by Render's own proxy (earlier entries can be faked by the sender)
+      const xff = (req.headers['x-forwarded-for'] || '').split(',').map(x => x.trim()).filter(Boolean), ip = xff[xff.length - 1] || req.socket.remoteAddress, f = fails.get(ip) || { n: 0, t: 0 };
+      const recent = [...fails.values()].filter(x => Date.now() - x.t < 15 * 6e4).reduce((a, x) => a + x.n, 0); // an overall cap as well, whatever the address
+      if ((f.n >= 5 && Date.now() - f.t < 15 * 6e4) || recent >= 30) return send(res, 429, { error: 'Too many attempts. Try again in 15 minutes.' });
       const b = await body(req);
       const a = Buffer.from(sign(String(b.password || ''))), c = Buffer.from(sign(PASSWORD));
       if (!crypto.timingSafeEqual(a, c)) { fails.set(ip, { n: f.n + 1, t: Date.now() }); return send(res, 401, { error: 'Wrong password' }); }
