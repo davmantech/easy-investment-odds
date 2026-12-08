@@ -78,7 +78,55 @@ function analyze(bars,opt){opt=opt||{};
  const rscores=new Array(n);for(let i=0;i<n;i++)rscores[i]=rebAt(i);
  const rbt=backtest(s,rscores,bars,{...opt,stopATR:1.2,tp1R:1,tp2R:2,maxBars:48});
  const reb={last:rscores[n-1],scores:rscores,bt:rbt};
- return {n,s,bars,e20,e50,H1,H4,h1e20,h1e50,h4e20,h4e50,last:scores[n-1],scores,bt,reb};
+ // ---- Overbought / oversold: a move that has already gone a long way can turn at any time ----
+ const h1R=rsi(h1.c),h1m20=sma(h1.c,20),h1sd=stdev(h1.c,20,h1m20);
+ function obosAt(i){
+  const j=H1.map[i]-1;if(i<60||j<20||[R[i],A[i],e20[i],h1R[j],h1m20[j],h1sd[j]].some(bad))return {ob:null,os:null};
+  const st=(s.c[i]-e20[i])/A[i],up=h1m20[j]+2*h1sd[j],lo=h1m20[j]-2*h1sd[j],ob=[],os=[];let pb=0,ps=0;
+  if(h1R[j]>70){pb+=2;ob.push(`1-hour RSI ${h1R[j].toFixed(0)}`)}if(h1R[j]<30){ps+=2;os.push(`1-hour RSI ${h1R[j].toFixed(0)}`)}
+  if(R[i]>70){pb++;ob.push(`15-min RSI ${R[i].toFixed(0)}`)}if(R[i]<30){ps++;os.push(`15-min RSI ${R[i].toFixed(0)}`)}
+  if(st>2.5){pb++;ob.push(`price ${st.toFixed(1)} ATRs above its 20 EMA`)}if(st<-2.5){ps++;os.push(`price ${(-st).toFixed(1)} ATRs below its 20 EMA`)}
+  if(h1.c[j]>up){pb++;ob.push('above the 1-hour upper Bollinger band')}if(h1.c[j]<lo){ps++;os.push('below the 1-hour lower Bollinger band')}
+  return {ob:pb>=2?ob:null,os:ps>=2?os:null};
+ }
+ const obos=new Array(n);for(let i=0;i<n;i++)obos[i]=obosAt(i);
+ // ---- Profit-only history: replay the strategy's rules over past signals ----
+ const po=opt.po?profitSim({s,bars,scores,rscores,obos},opt):null;
+ return {n,s,bars,e20,e50,H1,H4,h1e20,h1e50,h4e20,h4e50,last:scores[n-1],scores,bt,reb,obos:obos[n-1],po};
+}
+// Profit-only replay. A signal = a fresh trend signal (or rebound, if on) that is not overbought/oversold in its direction.
+// One position at a time per market. Exits: disaster stop, trailing profit lock, or in profit at a profit-close time.
+// Trades still losing after `horizon` bars (or at the end of the data) are counted at their open loss.
+function profitSim(a,opt){
+ const P=opt.po,{s,bars,scores,rscores,obos}=a,n=s.c.length,spread=opt.spread||0,minR=opt.minRank||2,H=P.horizon||480,lev=P.lev,trades=[];
+ const sig=i=>{const t=scores[i],p=scores[i-1],rk=t?RANK[grade(t.score)]:0,dir=t?Math.sign(t.score):0;
+  let d=rk>=minR&&dir&&(!p||RANK[grade(p.score)]<minR||Math.sign(p.score)!==dir)?dir:0;
+  if(!d&&P.rebound&&rscores[i]&&!rscores[i-1])d=Math.sign(rscores[i].score);
+  if(d>0&&obos[i].ob||d<0&&obos[i].os)return 0;return d};
+ for(let i=60;i<n-1;i++){
+  const dir=sig(i);if(!dir)continue;
+  const e=s.o[i+1]+dir*spread/2,pct=px=>dir*((px-dir*spread/2)-e)/e*lev*100;
+  let peak=-Infinity,lock=null,r=null,how=null,mae=0,b,crossedMid=false;
+  for(b=i+1;b<n&&b<=i+H;b++){
+   const aP=pct(dir>0?s.l[b]:s.h[b]),fP=pct(dir>0?s.h[b]:s.l[b]);mae=Math.min(mae,aP);
+   if(aP<=-P.disaster){r=-P.disaster;how='disaster';break}
+   if(lock!=null&&aP<=lock){r=lock;how='lock';break}
+   peak=Math.max(peak,fP);
+   if(peak>=P.lock){const w=Math.max(P.lock,Math.floor((peak-P.trail)*2)/2);if(lock==null||w>lock)lock=w}
+   const m0=P.tzMin(bars[b].t),m1=m0+15;let cut=false;
+   for(const ct of P.closeMins)if(m0<=ct&&ct<m1||m1>1440&&ct<m1-1440){cut=true;if(ct===0)crossedMid=true}
+   if(cut){const cp=pct(s.c[b]);if(cp>0){r=cp;how='closetime';break}}
+  }
+  if(r==null){b=Math.min(b,n-1);r=pct(s.c[b]);how=b>=n-1?'open':'timeout'}
+  trades.push({t:bars[i].t,dir,r,how,hours:(bars[b].t-bars[i].t)/36e5,mae,overnight:crossedMid,hour:Math.floor(P.tzMin(bars[i].t)/60)});
+  if(how==='open')break;i=b;
+ }
+ const sum=list=>{const N=list.length,w=list.filter(t=>t.r>0).length,hs=list.filter(t=>t.r>0).map(t=>t.hours).sort((x,y)=>x-y);
+  return {n:N,wins:w,win:N?w/N:0,avg:N?list.reduce((x,t)=>x+t.r,0)/N:0,locks:list.filter(t=>t.how==='lock').length,disasters:list.filter(t=>t.how==='disaster').length,
+   stuck:list.filter(t=>t.how==='timeout'||t.how==='open'&&t.r<0).length,medHours:hs.length?hs[hs.length>>1]:null,
+   overnight:N?list.filter(t=>t.r>0&&t.overnight).length/Math.max(1,w):0,worstDip:N?Math.min(...list.map(t=>t.mae)):0}};
+ const byHour=[];for(let k=0;k<8;k++)byHour.push(sum(trades.filter(t=>(t.hour/3|0)===k)));
+ return {...sum(trades),buy:sum(trades.filter(t=>t.dir>0)),sell:sum(trades.filter(t=>t.dir<0)),byHour,days:(bars[n-1].t-bars[0].t)/864e5};
 }
 
 // a stop must be at least this many broker spreads away, so the buy/sell gap can't eat most of the risk

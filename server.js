@@ -129,7 +129,8 @@ async function refreshMarkets() {
       if (openNow && pr && pr.spread > 0) st.spreadSeen[sym] = st.spreadSeen[sym] ? st.spreadSeen[sym] * .9 + pr.spread * .1 : pr.spread;
       d.liveSpread = openNow && pr ? pr.spread : null;
       d.spread = st.spreadSeen[sym] || (EIOCore.KNOWN[sym] && EIOCore.KNOWN[sym].spread) || (pr ? pr.spread : 0);
-      d.a = E.analyze(bars, { minRank: 2, spread: d.spread || 0 });
+      const P = EIOCore.poOf(settings);
+      d.a = E.analyze(bars, { minRank: 2, spread: d.spread || 0, po: { ...P, lev: core.leverage(sym), rebound: !!settings.rebound, tzMin, closeMins: P.closeTimes.map(x => { const [h, m] = x.split(':').map(Number); return h * 60 + m; }) } });
       d.pat = core.patterns(d.a); d.err = null; d.ts = Date.now();
       d.failSince = null;
     } catch (e) {
@@ -276,6 +277,14 @@ async function manageTrades() {
 // ---------- Profit-only strategy: midnight close of winners, new-day refill, safety net ----------
 const poGroups = () => core.groups().filter(g => g.mode === 'profit');
 const poUpl = g => (g.live || []).reduce((a, t) => a + (t.upl || 0), 0);
+// local minute of the day for a timestamp, with the time-zone offset cached per hour (fast enough for thousands of bars)
+const tzCache = new Map();
+function tzMin(t) {
+  const key = settings.tz + Math.floor(t / 36e5); let off = tzCache.get(key);
+  if (off == null) { const { date, hm } = localHM(t), [Y, M, D] = date.split('-').map(Number), [h, m] = hm.split(':').map(Number);
+    off = Math.round((Date.UTC(Y, M - 1, D, h, m) - Math.floor(t / 6e4) * 6e4) / 6e4); if (tzCache.size > 50000) tzCache.clear(); tzCache.set(key, off); }
+  const mins = Math.floor(t / 6e4) + off; return ((mins % 1440) + 1440) % 1440;
+}
 // profit-close times (local): winners are closed at each, then empty slots can be refilled until the next one
 function localHM(t) { const f = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: settings.tz, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(t)).map(x => [x.type, x.value])); return { date: `${f.year}-${f.month}-${f.day}`, hm: `${f.hour}:${f.minute}` }; }
 function poCut(t = Date.now()) { const times = [...EIOCore.poOf(settings).closeTimes].sort(), { date, hm } = localHM(t), past = times.filter(x => x <= hm);
@@ -438,7 +447,7 @@ async function tick(force) {
     await manageTrades(); await poCheck();
     for (const sym of settings.watch) core.decide(sym); // groups may have changed
     if (open) {
-      const prio = sym => { const p = st.data[sym]?.plan, bt = st.data[sym]?.a?.bt; return (p ? p.cr * 10 : 0) + (bt && bt.n >= 15 ? Math.max(-5, Math.min(5, bt.avgR * 5)) : 0); };
+      const prio = sym => { const p = st.data[sym]?.plan, bt = st.data[sym]?.a?.bt, h = p?.poHist?.x; if (p?.mode === 'profit') return (p.cr * 10) + (h && h.n >= 10 ? Math.max(-5, Math.min(5, h.avg / 2)) : 0); return (p ? p.cr * 10 : 0) + (bt && bt.n >= 15 ? Math.max(-5, Math.min(5, bt.avgR * 5)) : 0); };
       const fresh = settings.watch.filter(isFresh).sort((a, b) => prio(b) - prio(a)); // best expected payoff first
       for (const sym of settings.watch) if (!fresh.includes(sym)) markSeen(sym);
       for (const sym of fresh) {
@@ -487,6 +496,7 @@ function stateJSON() {
     return { open: sOpen, opensLabel: sOpen ? null : core.openLabel(core.nextOpen(null, sym)), sym, name: m.name, unit: m.unit, fx: m.fx, price, chg, err: d.err || null, ts: d.ts || null, spread: d.spread,
       plan: p || null, tap: p && p.go ? core.tapText(p) : null,
       bt: a ? { n: a.bt.n, winRate: a.bt.winRate, avgR: a.bt.avgR, pf: isFinite(a.bt.pf) ? a.bt.pf : 99, maxDD: a.bt.maxDD, days: a.bt.days } : null,
+      pot: a && a.po ? { n: a.po.n, wins: a.po.wins, avg: a.po.avg, locks: a.po.locks, disasters: a.po.disasters, stuck: a.po.stuck, medHours: a.po.medHours, overnight: a.po.overnight, worstDip: a.po.worstDip, days: a.po.days, byHour: a.po.byHour.map(h => ({ n: h.n, wins: h.wins, avg: h.avg })) } : null, obos: a ? a.obos : null,
       rbt: a && a.reb ? { n: a.reb.bt.n, winRate: a.reb.bt.winRate, avgR: a.reb.bt.avgR, pf: isFinite(a.reb.bt.pf) ? a.reb.bt.pf : 99, maxDD: a.reb.bt.maxDD, days: a.reb.bt.days } : null,
       factors: a && a.last ? a.last.factors : null, pat: d.pat || null, ai: st.ai[sym] || null, chart: chartFor(sym) };
   });
