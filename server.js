@@ -182,6 +182,7 @@ async function placeTrade(sym, seenEntry, auto) {
     const p = core.decide(sym);
     if (!p || !p.go) throw new Error(p ? `Not placing: ${p.action}. ${p.sub}` : 'No current plan for this market');
     if (seenEntry && Math.abs(p.entry - seenEntry) > .3 * p.risk) throw new Error('The price has moved since you looked. Please review the new plan and tap again.');
+    if (core.groups().some(g => g.sym === sym) || (st.others || []).some(t => t.sym === sym)) throw new Error('There is already an open trade on this market. The app only holds one trade per market, in one direction.');
     const PO = p.mode === 'profit' ? p.po : null;
     if (PO) {
       if (LIVE) throw new Error('Profit-only trades work on the practice account only.');
