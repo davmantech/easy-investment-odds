@@ -454,12 +454,21 @@ async function tick(force) {
     for (const sym of settings.watch) core.decide(sym); // groups may have changed
     if (open) {
       const prio = sym => { const p = st.data[sym]?.plan, bt = st.data[sym]?.a?.bt, h = p?.poHist?.x; if (p?.mode === 'profit') return (p.cr * 10) + (h && h.n >= 10 ? Math.max(-5, Math.min(5, h.avg / 2)) : 0); return (p ? p.cr * 10 : 0) + (bt && bt.n >= 15 ? Math.max(-5, Math.min(5, bt.avgR * 5)) : 0); };
-      const fresh = settings.watch.filter(isFresh).sort((a, b) => prio(b) - prio(a)); // best expected payoff first
+      // Profit-only with auto-trading: any market that still passes every check can fill a free position, not just brand-new signals,
+      // so after profits are banked (close times, profit lock) a still-good opportunity is reopened straight away
+      const poAuto = settings.strategy === 'profit' && settings.autoTrade && !LIVE;
+      const ready = sym => { const p = st.data[sym]?.plan; return !!(poAuto && p && p.go && p.mode === 'profit' && p.cr >= settings.alertRank); };
+      const fresh = settings.watch.filter(sym => isFresh(sym) || ready(sym)).sort((a, b) => prio(b) - prio(a)); // best expected payoff first
       for (const sym of settings.watch) if (!fresh.includes(sym)) markSeen(sym);
       for (const sym of fresh) {
         const ai = st.ai[sym]; if (process.env.ANTHROPIC_API_KEY && (!ai || Date.now() - ai.ts > 36e5)) await research(sym);
-        core.decide(sym); const ok = isFresh(sym); markSeen(sym); if (!ok) continue;
+        core.decide(sym); const isNew = isFresh(sym), again = !isNew && ready(sym); markSeen(sym); if (!isNew && !again) continue;
         const la = st.lastAlert[sym], p = st.data[sym].plan, m = core.meta(sym);
+        if (again) { // reopening a still-good opportunity: quietly, no repeat alerts
+          if (autoBlock(sym)) continue;
+          try { await placeTrade(sym, null, true); } catch (e) { log('reopen skipped', sym, e.message); }
+          core.decide(sym); continue;
+        }
         if (la && la.dir === p.dir && Date.now() - la.t < 2 * 36e5 && !MOCK) continue;
         st.lastAlert[sym] = { dir: p.dir, t: Date.now() };
         const blocked = settings.autoTrade && !LIVE ? autoBlock(sym) : null;
