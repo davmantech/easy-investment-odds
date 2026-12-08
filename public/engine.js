@@ -41,7 +41,11 @@ function analyze(bars,opt){opt=opt||{};
   let hh=-Infinity,ll=Infinity;for(let q=i-20;q<i;q++){hh=Math.max(hh,s.h[q]);ll=Math.min(ll,s.l[q])}
   const bo=c>hh?10:c<ll?-10:0;
   add('Breakout',bo,10,bo>0?'Broke above the 20-bar high':bo<0?'Broke below the 20-bar low':'Still inside the recent range');
-  let sc=f.reduce((a,x)=>a+x.pts,0)/90*100,mult=1;const notes=[];
+  // when short-term momentum has clearly turned against the bigger trend (15-min trend, 15-min and 1-hour momentum all the other way),
+  // the 4-hour and 1-hour trends count for a quarter, so a turn can be traded before the slower trends catch up
+  const big=Math.sign(f[0].pts+f[1].pts),turned=big!==0&&[f[2].pts,f[3].pts,f[4].pts].every(p=>Math.sign(p)===-big);let maxPts=90;
+  if(turned){for(const x of [f[0],f[1]]){x.pts*=.25;maxPts-=x.max*.75;x.why+=' (counts less: short-term momentum has turned)'}}
+  let sc=f.reduce((a,x)=>a+x.pts,0)/maxPts*100,mult=1;const notes=[];if(turned)notes.push(`Short-term momentum has turned ${big>0?'down':'up'} against the bigger trend`);
   const ad=D[i];
   if(ad<18){mult*=.6;notes.push(`Choppy market (ADX ${ad.toFixed(0)}): signals are less reliable`)}else if(ad>25){mult*=1.1;notes.push(`Strong trend in place (ADX ${ad.toFixed(0)})`)}
   const st=(c-e20[i])/A[i];
@@ -91,18 +95,19 @@ function analyze(bars,opt){opt=opt||{};
  }
  const obos=new Array(n);for(let i=0;i<n;i++)obos[i]=obosAt(i);
  // ---- Reversal: after an overbought/oversold stretch, trade the swing back once the turn is confirmed ----
+ const RX=opt.revRelax; // relaxed reversal rules (used for Gold): a longer look-back, an easier turn signal, and a wider entry window
  function revAt(i){
   if(i<60||[R[i],R[i-1],MH[i],MH[i-1],MH[i-2],A[i],D[i],D[i-3]].some(bad))return null;
-  const W=8;let obK=-1,osK=-1;for(let k=i-W;k<i;k++){if(obos[k].ob)obK=k;if(obos[k].os)osK=k}
+  const W=RX?16:8;let obK=-1,osK=-1;for(let k=i-W;k<i;k++){if(obos[k].ob)obK=k;if(obos[k].os)osK=k}
   if(obK<0&&osK<0)return null;
   const dir=obK>=osK?-1:1,c=s.c[i],o=s.o[i],hiS=dir<0,why=[],warn=[];
   let ext=hiS?-Infinity:Infinity,rx=hiS?-Infinity:Infinity;for(let k=i-W;k<=i;k++){ext=hiS?Math.max(ext,s.h[k]):Math.min(ext,s.l[k]);rx=hiS?Math.max(rx,R[k]):Math.min(rx,R[k])}
   let prior=hiS?-Infinity:Infinity,pk=-1;for(let k=i-48;k<i-W;k++){const v=hiS?s.h[k]:s.l[k];if(hiS?v>prior:v<prior){prior=v;pk=k}}
   if(hiS?ext<prior:ext>prior)return null;                                     // not a fresh 12-hour extreme
-  const cool=hiS?rx>=70&&R[i]<=65:rx<=30&&R[i]>=35,                            // RSI has come off the extreme
-   candle=hiS?c<o&&c<s.l[i-1]:c>o&&c>s.h[i-1],                                // a strong candle the other way
-   mom=hiS?MH[i]<MH[i-1]&&MH[i-1]<MH[i-2]:MH[i]>MH[i-1]&&MH[i-1]>MH[i-2],      // momentum turning
-   off=Math.abs(c-ext)>=.5*A[i],late=Math.abs(c-ext)>2.5*A[i];               // moved off the extreme, but not too late
+  const cool=hiS?rx>=70&&R[i]<=(RX?67:65):rx<=30&&R[i]>=(RX?33:35),             // RSI has come off the extreme
+   candle=RX?(hiS?c<o:c>o):(hiS?c<o&&c<s.l[i-1]:c>o&&c>s.h[i-1]),              // a candle the other way (strong one unless relaxed)
+   mom=RX?(hiS?MH[i]<MH[i-1]:MH[i]>MH[i-1]):(hiS?MH[i]<MH[i-1]&&MH[i-1]<MH[i-2]:MH[i]>MH[i-1]&&MH[i-1]>MH[i-2]), // momentum turning
+   off=Math.abs(c-ext)>=(RX?.3:.5)*A[i],late=Math.abs(c-ext)>(RX?3.5:2.5)*A[i]; // moved off the extreme, but not too late
   if(!(cool&&candle&&mom&&off)||late)return null;
   let sc=60;
   why.push(`It was ${hiS?'overbought':'oversold'} and has started to turn`,`RSI has eased back to ${R[i].toFixed(0)} and momentum is turning ${hiS?'down':'up'}`,`The last candle closed firmly ${hiS?'lower':'higher'}`);

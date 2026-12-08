@@ -135,7 +135,7 @@ async function refreshMarkets() {
       d.liveSpread = openNow && pr ? pr.spread : null; if (pr && pr.mid) { d.px = pr.mid; d.pxAt = Date.now(); }
       d.spread = st.spreadSeen[sym] || (EIOCore.KNOWN[sym] && EIOCore.KNOWN[sym].spread) || (pr ? pr.spread : 0);
       const P = EIOCore.poOf(settings);
-      d.a = E.analyze(bars, { minRank: 2, spread: d.spread || 0, po: { ...P, lev: core.leverage(sym), rebound: !!settings.rebound, reversal: settings.reversal !== false, tzMin, cutIn } });
+      d.a = E.analyze(bars, { minRank: 2, spread: d.spread || 0, revRelax: sym === 'XAU_USD', po: { ...P, lev: core.leverage(sym), rebound: !!settings.rebound, reversal: settings.reversal !== false, tzMin, cutIn } });
       d.pat = core.patterns(d.a); d.err = null; d.ts = Date.now();
       d.failSince = null;
     } catch (e) {
