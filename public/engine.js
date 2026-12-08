@@ -90,21 +90,48 @@ function analyze(bars,opt){opt=opt||{};
   return {ob:pb>=2?ob:null,os:ps>=2?os:null};
  }
  const obos=new Array(n);for(let i=0;i<n;i++)obos[i]=obosAt(i);
+ // ---- Reversal: after an overbought/oversold stretch, trade the swing back once the turn is confirmed ----
+ function revAt(i){
+  if(i<60||[R[i],R[i-1],MH[i],MH[i-1],MH[i-2],A[i],D[i],D[i-3]].some(bad))return null;
+  const W=8;let obK=-1,osK=-1;for(let k=i-W;k<i;k++){if(obos[k].ob)obK=k;if(obos[k].os)osK=k}
+  if(obK<0&&osK<0)return null;
+  const dir=obK>=osK?-1:1,c=s.c[i],o=s.o[i],hiS=dir<0,why=[],warn=[];
+  let ext=hiS?-Infinity:Infinity,rx=hiS?-Infinity:Infinity;for(let k=i-W;k<=i;k++){ext=hiS?Math.max(ext,s.h[k]):Math.min(ext,s.l[k]);rx=hiS?Math.max(rx,R[k]):Math.min(rx,R[k])}
+  let prior=hiS?-Infinity:Infinity,pk=-1;for(let k=i-48;k<i-W;k++){const v=hiS?s.h[k]:s.l[k];if(hiS?v>prior:v<prior){prior=v;pk=k}}
+  if(hiS?ext<prior:ext>prior)return null;                                     // not a fresh 12-hour extreme
+  const cool=hiS?rx>=70&&R[i]<=65:rx<=30&&R[i]>=35,                            // RSI has come off the extreme
+   candle=hiS?c<o&&c<s.l[i-1]:c>o&&c>s.h[i-1],                                // a strong candle the other way
+   mom=hiS?MH[i]<MH[i-1]&&MH[i-1]<MH[i-2]:MH[i]>MH[i-1]&&MH[i-1]>MH[i-2],      // momentum turning
+   off=Math.abs(c-ext)>=.5*A[i],late=Math.abs(c-ext)>2.5*A[i];               // moved off the extreme, but not too late
+  if(!(cool&&candle&&mom&&off)||late)return null;
+  let sc=60;
+  why.push(`It was ${hiS?'overbought':'oversold'} and has started to turn`,`RSI has eased back to ${R[i].toFixed(0)} and momentum is turning ${hiS?'down':'up'}`,`The last candle closed firmly ${hiS?'lower':'higher'}`);
+  if(pk>=0&&!bad(R[pk])&&(hiS?rx<R[pk]-3:rx>R[pk]+3)){sc+=15;why.push(`Divergence: a new ${hiS?'high':'low'} in price but weaker ${hiS?'buying':'selling'} than the last one`)}
+  if(D[i]<D[i-3]){sc+=5;why.push('The move\'s strength is fading')}
+  const tr=scores[i];
+  if(tr&&(hiS?tr.res&&ext>=tr.res-.3*A[i]:tr.sup&&ext<=tr.sup+.3*A[i])){sc+=10;why.push(`It turned at the 2-day ${hiS?'high':'low'}`)}
+  if(tr&&tr.factors&&tr.factors[0].pts*dir<0){sc-=10;warn.push(`The bigger 4-hour trend still points ${hiS?'up':'down'}, so the swing may be short`)}
+  return {score:dir*Math.min(100,sc),atr:A[i],why,warn};
+ }
+ const revs=new Array(n);for(let i=0;i<n;i++)revs[i]=revAt(i);
+ const rev={last:revs[n-1]};
  // ---- Profit-only history: replay the strategy's rules over past signals ----
- const po=opt.po?profitSim({s,bars,scores,rscores,obos},opt):null;
- return {n,s,bars,e20,e50,H1,H4,h1e20,h1e50,h4e20,h4e50,last:scores[n-1],scores,bt,reb,obos:obos[n-1],po};
+ const po=opt.po?profitSim({s,bars,scores,rscores,obos,revs},opt):null;
+ return {n,s,bars,e20,e50,H1,H4,h1e20,h1e50,h4e20,h4e50,last:scores[n-1],scores,bt,reb,obos:obos[n-1],rev,po};
 }
 // Profit-only replay. A signal = a fresh trend signal (or rebound, if on) that is not overbought/oversold in its direction.
 // One position at a time per market. Exits: disaster stop, trailing profit lock, or in profit at a profit-close time.
 // Trades still losing after `horizon` bars (or at the end of the data) are counted at their open loss.
 function profitSim(a,opt){
- const P=opt.po,{s,bars,scores,rscores,obos}=a,n=s.c.length,spread=opt.spread||0,minR=opt.minRank||2,H=P.horizon||480,lev=P.lev,trades=[];
+ const P=opt.po,{s,bars,scores,rscores,obos,revs}=a,n=s.c.length,spread=opt.spread||0,minR=opt.minRank||2,H=P.horizon||480,lev=P.lev,trades=[];
  const sig=i=>{const t=scores[i],p=scores[i-1],rk=t?RANK[grade(t.score)]:0,dir=t?Math.sign(t.score):0;
-  let d=rk>=minR&&dir&&(!p||RANK[grade(p.score)]<minR||Math.sign(p.score)!==dir)?dir:0;
-  if(!d&&P.rebound&&rscores[i]&&!rscores[i-1])d=Math.sign(rscores[i].score);
-  if(d>0&&obos[i].ob||d<0&&obos[i].os)return 0;return d};
+  let d=rk>=minR&&dir&&(!p||RANK[grade(p.score)]<minR||Math.sign(p.score)!==dir)?dir:0,kind='trend';
+  if(d>0&&obos[i].ob||d<0&&obos[i].os)d=0;
+  if(!d&&P.reversal&&revs[i]&&!revs[i-1]){d=Math.sign(revs[i].score);kind='reversal'}
+  if(!d&&P.rebound&&rscores[i]&&!rscores[i-1]){d=Math.sign(rscores[i].score);kind='rebound'}
+  return d?{d,kind}:null};
  for(let i=60;i<n-1;i++){
-  const dir=sig(i);if(!dir)continue;
+  const sg=sig(i);if(!sg)continue;const dir=sg.d;
   const e=s.o[i+1]+dir*spread/2,pct=px=>dir*((px-dir*spread/2)-e)/e*lev*100;
   let peak=-Infinity,lock=null,r=null,how=null,mae=0,b,crossedMid=false;
   for(b=i+1;b<n&&b<=i+H;b++){
@@ -118,7 +145,7 @@ function profitSim(a,opt){
    if(cut){const cp=pct(s.c[b]);if(cp>0){r=cp;how='closetime';break}}
   }
   if(r==null){b=Math.min(b,n-1);r=pct(s.c[b]);how=b>=n-1?'open':'timeout'}
-  trades.push({t:bars[i].t,dir,r,how,hours:(bars[b].t-bars[i].t)/36e5,mae,overnight:crossedMid,hour:Math.floor(P.tzMin(bars[i].t)/60)});
+  trades.push({t:bars[i].t,dir,kind:sg.kind,r,how,hours:(bars[b].t-bars[i].t)/36e5,mae,overnight:crossedMid,hour:Math.floor(P.tzMin(bars[i].t)/60)});
   if(how==='open')break;i=b;
  }
  const sum=list=>{const N=list.length,w=list.filter(t=>t.r>0).length,hs=list.filter(t=>t.r>0).map(t=>t.hours).sort((x,y)=>x-y);
@@ -126,7 +153,9 @@ function profitSim(a,opt){
    stuck:list.filter(t=>t.how==='timeout'||t.how==='open'&&t.r<0).length,medHours:hs.length?hs[hs.length>>1]:null,
    overnight:N?list.filter(t=>t.r>0&&t.overnight).length/Math.max(1,w):0,worstDip:N?Math.min(...list.map(t=>t.mae)):0}};
  const byHour=[];for(let k=0;k<8;k++)byHour.push(sum(trades.filter(t=>(t.hour/3|0)===k)));
- return {...sum(trades),buy:sum(trades.filter(t=>t.dir>0)),sell:sum(trades.filter(t=>t.dir<0)),byHour,days:(bars[n-1].t-bars[0].t)/864e5};
+ const byKind={};for(const k of ['trend','reversal','rebound'])byKind[k]=sum(trades.filter(t=>t.kind===k));
+ const tr=trades.filter(t=>t.kind!=='reversal'); // buy/sell lines describe following the market (trend and rebound); reversal trades have their own line
+ return {...sum(trades),buy:sum(tr.filter(t=>t.dir>0)),sell:sum(tr.filter(t=>t.dir<0)),byHour,byKind,days:(bars[n-1].t-bars[0].t)/864e5};
 }
 
 // a stop must be at least this many broker spreads away, so the buy/sell gap can't eat most of the risk

@@ -130,7 +130,7 @@ async function refreshMarkets() {
       d.liveSpread = openNow && pr ? pr.spread : null;
       d.spread = st.spreadSeen[sym] || (EIOCore.KNOWN[sym] && EIOCore.KNOWN[sym].spread) || (pr ? pr.spread : 0);
       const P = EIOCore.poOf(settings);
-      d.a = E.analyze(bars, { minRank: 2, spread: d.spread || 0, po: { ...P, lev: core.leverage(sym), rebound: !!settings.rebound, tzMin, closeMins: P.closeTimes.map(x => { const [h, m] = x.split(':').map(Number); return h * 60 + m; }) } });
+      d.a = E.analyze(bars, { minRank: 2, spread: d.spread || 0, po: { ...P, lev: core.leverage(sym), rebound: !!settings.rebound, reversal: settings.reversal !== false, tzMin, closeMins: P.closeTimes.map(x => { const [h, m] = x.split(':').map(Number); return h * 60 + m; }) } });
       d.pat = core.patterns(d.a); d.err = null; d.ts = Date.now();
       d.failSince = null;
     } catch (e) {
@@ -496,7 +496,7 @@ function stateJSON() {
     return { open: sOpen, opensLabel: sOpen ? null : core.openLabel(core.nextOpen(null, sym)), sym, name: m.name, unit: m.unit, fx: m.fx, price, chg, err: d.err || null, ts: d.ts || null, spread: d.spread,
       plan: p || null, tap: p && p.go ? core.tapText(p) : null,
       bt: a ? { n: a.bt.n, winRate: a.bt.winRate, avgR: a.bt.avgR, pf: isFinite(a.bt.pf) ? a.bt.pf : 99, maxDD: a.bt.maxDD, days: a.bt.days } : null,
-      pot: a && a.po ? { n: a.po.n, wins: a.po.wins, avg: a.po.avg, locks: a.po.locks, disasters: a.po.disasters, stuck: a.po.stuck, medHours: a.po.medHours, overnight: a.po.overnight, worstDip: a.po.worstDip, days: a.po.days, byHour: a.po.byHour.map(h => ({ n: h.n, wins: h.wins, avg: h.avg })) } : null, obos: a ? a.obos : null,
+      pot: a && a.po ? { n: a.po.n, wins: a.po.wins, avg: a.po.avg, locks: a.po.locks, disasters: a.po.disasters, stuck: a.po.stuck, medHours: a.po.medHours, overnight: a.po.overnight, worstDip: a.po.worstDip, days: a.po.days, byHour: a.po.byHour.map(h => ({ n: h.n, wins: h.wins, avg: h.avg })), rev: a.po.byKind.reversal } : null, obos: a ? a.obos : null,
       rbt: a && a.reb ? { n: a.reb.bt.n, winRate: a.reb.bt.winRate, avgR: a.reb.bt.avgR, pf: isFinite(a.reb.bt.pf) ? a.reb.bt.pf : 99, maxDD: a.reb.bt.maxDD, days: a.reb.bt.days } : null,
       factors: a && a.last ? a.last.factors : null, pat: d.pat || null, ai: st.ai[sym] || null, chart: chartFor(sym) };
   });
@@ -577,6 +577,7 @@ const server = http.createServer(async (req, res) => {
         settings.targetDay = num(b.targetDay, 0, 1e7, settings.targetDay); settings.targetWeek = num(b.targetWeek, 0, 1e7, settings.targetWeek); settings.targetMonth = num(b.targetMonth, 0, 1e7, settings.targetMonth);
         if (b.smartSize !== undefined) settings.smartSize = !!b.smartSize;
         if (b.rebound !== undefined) settings.rebound = !!b.rebound;
+        if (b.reversal !== undefined) settings.reversal = !!b.reversal;
         if (b.sweepOn !== undefined) settings.sweepOn = !!b.sweepOn; settings.sweepPct = Math.round(num(b.sweepPct, 5, 100, settings.sweepPct));
         if (['continue', 'stop', 'halfTP', 'halfBoth'].includes(b.afterTarget)) settings.afterTarget = b.afterTarget; if (b.weeklyReport !== undefined) settings.weeklyReport = !!b.weeklyReport; if (b.monthlyReport !== undefined) settings.monthlyReport = !!b.monthlyReport;
         settings.goodSessions = b.goodSessions !== undefined ? !!b.goodSessions : settings.goodSessions; settings.summaryHour = Math.round(num(b.summaryHour, -1, 23, settings.summaryHour));
