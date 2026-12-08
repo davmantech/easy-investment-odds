@@ -120,9 +120,11 @@ function EIOCore(env){
 
  /* ---------- account state ---------- */
  const groups=()=>(st.groups||[]).filter(g=>!g.closed);
- const todayPL=()=>st.account&&st.account.dayStart!=null?st.account.balance-st.account.dayStart-(st.account.cashToday||0):0; // deposits/withdrawals are not profit or loss
+ const todayPL=()=>st.account&&st.account.dayStart!=null?st.account.balance-st.account.dayStart-(st.account.cashToday||0)-manualToday():0; // deposits/withdrawals are not profit or loss
  // losses on trades still open (including ones opened outside the app) count towards the daily limit; open profits don't, because they can vanish
- const openLoss=()=>st.account?Math.min(0,+st.account.unrealized||0):0;
+ // the app's rules only count its own trades: open losses from its trades, and today's result without trades you opened yourself
+ const openLoss=()=>Math.min(0,groups().reduce((a,g)=>a+(g.live||[]).reduce((b,t)=>b+(t.upl||0),0),0));
+ const manualToday=()=>(st.manual||[]).filter(x=>x.day===st.dayKey).reduce((a,x)=>a+x.pl,0);
  const isPO=()=>S().strategy==='profit';
  const dayRoom=()=>st.account?st.account.balance*(isPO()?poOf(S()).net:S().dayLimit)/100+todayPL()+openLoss():0;
  const locked=()=>!!st.account&&dayRoom()<=0;
@@ -172,7 +174,7 @@ function EIOCore(env){
   else if(symClosed){const wk=isWeekendClose();A=['Market closed',`${wk?"Showing Friday's close":'Daily break'}. ${m.name} reopens ${openLabel(nextOpen(null,sym))} (your time) and the app starts watching it again then.`,'mute']}
   else if(locked())A=['Stop for today',isPO()?`Losses today (including open trades) have reached the Profit-only safety net of ${poOf(S()).net}% of your balance.`:'You have reached your daily loss limit. Stopping now protects your account.','mute'];
   else if(mine)A=[`You're in a ${mine.dir>0?'BUY':'SELL'} trade`,'The app is managing it for you. See "Your open trades".','mute'];
-  else if((st.others||[]).some(t=>t.sym===sym)){const o=st.others.find(t=>t.sym===sym);A=[`You have a ${o.units>0?'BUY':'SELL'} trade here opened outside the app`,'The app won\'t open another trade on this market, in either direction, until that one is closed.','mute']}
+  else if(st.account&&st.account.hedging===false&&(st.others||[]).some(t=>t.sym===sym&&Math.sign(t.units)===-dir)){const o=st.others.find(t=>t.sym===sym&&Math.sign(t.units)===-dir);A=[`Your own ${o.units>0?'BUY':'SELL'} trade is in the way`,'Your OANDA account doesn\'t allow opposite trades on the same market (hedging is off), so a '+(dir>0?'BUY':'SELL')+' here would close your own trade instead. The app won\'t open another trade on this market, in either direction, until that one is closed.','mute']}
   else if(POon&&st.po&&st.po.rest&&st.po.rest[sym]>now())A=[`Resting ${m.name}`,`It hit the disaster stop, so the app leaves it alone until ${tloc(st.po.rest[sym])} instead of jumping straight back in.`,'mute'];
   else if(POon&&RANK[g]&&(dir>0?d.a.obos&&d.a.obos.ob:d.a.obos&&d.a.obos.os))A=[`Wait: ${m.name} looks ${dir>0?'overbought':'oversold'}`,`${(dir>0?d.a.obos.ob:d.a.obos.os).join(', ')}. It has already ${dir>0?'risen':'fallen'} a long way, so ${dir>0?'buying':'selling'} now risks it turning straight back. The app waits for it to settle.`,'mute'];
   else if(POon&&RANK[g]&&strat==='reversal'&&(!PHx||PHx.n<6))A=[`Possible turn on ${m.name}, not proven yet`,`${m.name} looks ready to swing back after an ${dir<0?'overbought':'oversold'} move, but the replay found only ${PHx?PHx.n:0} past reversal trades on this market. Not enough to trust it yet.`,'mute'];

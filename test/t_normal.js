@@ -67,7 +67,17 @@ const T=require('./lib.js');const {check,note,ctl,api,state,tick,at}=T;let CLK=0
  await ctl({cmd:'outside',sym:'XAU_USD',units:5});await tick();s=await state();
  check(s.others.length===1&&s.alerts.some(a=>/No stop loss/.test(a.title)),'outside trade without stop: shown and alerted');
  m=s.markets.find(x=>x.sym==='XAU_USD');await ctl({cmd:'force',sym:'XAU_USD',score:90});await tick();s=await state();m=s.markets.find(x=>x.sym==='XAU_USD');
- check(/outside the app/.test(m.plan.action),'market with an outside trade is blocked',m.plan.action);
+ check(/BUY now/.test(m.plan.action),'a trade you opened yourself no longer blocks the market',m.plan.action);
+ r=await api('/api/trade',{sym:'XAU_USD'});check(r.ok,'the app opens its own Gold trade next to yours',r.error);
+ // hedging off at OANDA: an opposite trade would close yours, so the app holds back only in that case
+ await ctl({cmd:'hedging',on:false});await ctl({cmd:'force',sym:'XAU_USD',score:-90});if(r.group)await api('/api/close',{id:r.group.id});await tick();await tick();s=await state();m=s.markets.find(x=>x.sym==='XAU_USD');
+ check(/in the way/.test(m.plan.action),'with hedging off, an opposite trade is not placed against yours',m.plan.action);await ctl({cmd:'hedging',on:true});
+ // your own trade's loss is not counted in the app's daily limit
+ const lim0=s.account.limitLeft;const xau=s.others[0];await ctl({cmd:'price',sym:'XAU_USD',p:xau.price*0.97});await tick();s=await state();
+ check(Math.abs(s.account.limitLeft-lim0)<1&&!s.account.locked,'your own open trade\'s loss is not counted in the daily limit',`room ${lim0.toFixed(0)} -> ${s.account.limitLeft.toFixed(0)}`);
+ const before2=s.account.dayPL;await ctl({cmd:'closeOutside',id:xau.id});await tick();await tick();s=await state();
+ check(Math.abs(s.account.dayPL-before2)<1,'and when it closes at a loss, today\'s result for the app is unchanged',`${before2.toFixed(0)} -> ${s.account.dayPL.toFixed(0)}`);
+ await ctl({cmd:'outside',sym:'XAU_USD',units:5});await tick();
  r=await api('/api/close-all',{});s=await state();b=await ctl({cmd:'broker'});
  check(b.trades.every(t=>t.state!=='OPEN')&&!s.settings.autoTrade,'emergency stop closes everything incl. outside trades and turns auto off');
  // N10 deposit

@@ -29,7 +29,7 @@ if(a){
   const {st:st2,C:C2}=mk(set,{balance:97100,dayStart:100000,cashToday:0,unrealized:0,currency:'AUD'});st2.data.EUR_USD=D('EUR_USD',a,.00014);const p2=C2.decide('EUR_USD');
   ok(!p2.go||p2.riskAmt<=97100*.03-2900+1,'risk capped to the room left today: '+p2.action);
   // open losses count
-  const {st:st3,C:C3}=mk(set,{balance:100000,dayStart:100000,cashToday:0,unrealized:-3100,currency:'AUD'});st3.data.EUR_USD=D('EUR_USD',a,.00014);const p3=C3.decide('EUR_USD');
+  const {st:st3,C:C3}=mk(set,{balance:100000,dayStart:100000,cashToday:0,unrealized:-3100,currency:'AUD'},{groups:[{id:'x',sym:'GBP_USD',dir:1,tradeIds:['1'],live:[{upl:-3100}]}]});st3.data.EUR_USD=D('EUR_USD',a,.00014);const p3=C3.decide('EUR_USD');
   ok(p3.action==='Stop for today','open losses beyond the limit lock the day: '+p3.action);
   // deposit today is not profit
   const {st:st4,C:C4}=mk(set,{balance:150000,dayStart:100000,cashToday:50000,unrealized:0,currency:'AUD'});ok(Math.abs(C4.todayPL())<1e-6,'deposit not counted as profit');
@@ -45,7 +45,7 @@ if(a){
    ok(p5.tp1==null,'PO has no take profit');}
   // PO uses the 10% net as its daily room
   const {st:st6,C:C6}=mk(setP,{balance:100000,dayStart:100000,cashToday:0,unrealized:-5000,currency:'AUD'},{po:{permits:4,cut:'x'}});ok(!C6.locked(),'PO not locked at -5% open (net is 10%)');
-  st6.account.unrealized=-10001;ok(C6.locked(),'PO locked at -10% open');
+  st6.groups=[{id:'y',sym:'GBP_USD',dir:1,mode:'profit',tradeIds:['2'],live:[{upl:-10001}]}];ok(C6.locked(),'PO locked at -10% open (app trades)');
   // permits = 0 blocks
   const {st:st7,C:C7}=mk(setP,{balance:100000,dayStart:100000,cashToday:0,unrealized:0,currency:'AUD'},{po:{permits:0,cut:'x'}});st7.data.EUR_USD=D('EUR_USD',aP,.00014);const p7=C7.decide('EUR_USD');
   ok(/waiting for a profit first/.test(p7.action)||!p7.go,'PO no permits -> waits: '+p7.action);
@@ -56,7 +56,12 @@ if(a){
   const aBad={...aP,po:{...aP.po,buy:{n:20,wins:10,win:.5,avg:-2},sell:{n:20,wins:10,win:.5,avg:-2}}};const {st:st9,C:C9}=mk(setP,{balance:100000,dayStart:100000,cashToday:0,unrealized:0,currency:'AUD'},{po:{permits:4,cut:'x'}});st9.data.EUR_USD=D('EUR_USD',aBad,.00014);const p9=C9.decide('EUR_USD');
   ok(/Skip/.test(p9.action),'PO poor replay skips: '+p9.action);
   // outside trade on the same market blocks
-  const {st:s10,C:C10}=mk(set,{balance:100000,dayStart:100000,cashToday:0,unrealized:0,currency:'AUD'},{others:[{sym:'EUR_USD',units:-1000}]});s10.data.EUR_USD=D('EUR_USD',a,.00014);ok(/outside the app/.test(C10.decide('EUR_USD').action),'outside trade blocks the market');
+  const pd=C.decide('EUR_USD').dir;
+  const {st:s10,C:C10}=mk(set,{balance:100000,dayStart:100000,cashToday:0,unrealized:-5000,currency:'AUD',hedging:true},{others:[{sym:'EUR_USD',units:-pd*1000}]});s10.data.EUR_USD=D('EUR_USD',a,.00014);const p10=C10.decide('EUR_USD');
+  ok(p10.go,'a trade you opened yourself no longer blocks the market, and its loss is not counted: '+p10.action);
+  const {st:s11,C:C11}=mk(set,{balance:100000,dayStart:100000,cashToday:0,unrealized:0,currency:'AUD',hedging:false},{others:[{sym:'EUR_USD',units:-pd*1000}]});s11.data.EUR_USD=D('EUR_USD',a,.00014);
+  ok(/in the way/.test(C11.decide('EUR_USD').action),'with hedging off at OANDA, an opposite own trade still blocks (it would be closed instead)');
+  const {st:s12,C:C12}=mk(set,{balance:99000,dayStart:100000,cashToday:0,unrealized:0,currency:'AUD'},{manual:[{day:'d1',pl:-1000}],dayKey:'d1'});ok(Math.abs(C12.todayPL())<1e-6,'a closed hand-opened trade is left out of today\'s result');
  }
 }
 // 3) Profit-only replay mechanics, on hand-made prices

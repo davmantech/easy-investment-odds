@@ -31,7 +31,7 @@ class SB{
  async instruments(){return {}}
  async candles(sym,count,gran){this.chk('candles');const h=this.history(sym);if(gran&&gran!=='M15')return h.slice(-50).map(b=>({...b}));const out=h.slice(-(count||500)).map(b=>({...b,complete:true}));out[out.length-1].complete=false;return out}
  async pricing(list){this.chk('pricing');const o={};for(const s of list)o[s]={bid:this.bid(s),ask:this.ask(s),mid:this.price[s],spread:SPR[s],tradeable:!CTL.untradeable[s]};return o}
- async summary(){this.chk('summary');let u=0,m=0;for(const t of Object.values(this.trades))if(t.state==='OPEN'){u+=this.upl(t);m+=this.margin(t)}return {balance:this.balance,currency:'AUD',nav:this.balance+u,unrealized:u,marginAvailable:this.balance+u-m,marginUsed:m,lastTxn:String(this.txn)}}
+ async summary(){this.chk('summary');let u=0,m=0;for(const t of Object.values(this.trades))if(t.state==='OPEN'){u+=this.upl(t);m+=this.margin(t)}return {hedging:CTL.hedging!==false,balance:this.balance,currency:'AUD',nav:this.balance+u,unrealized:u,marginAvailable:this.balance+u-m,marginUsed:m,lastTxn:String(this.txn)}}
  upl(t){return this.toAcct(t.sym,(this.exitPx(t)-t.price)*t.units,this.price[t.sym])}
  margin(t){return Math.abs(this.toAcct(t.sym,this.price[t.sym]*t.units,this.price[t.sym]))/LEV(t.sym)}
  async transfers(since){return this.xfers.filter(x=>+x.id>+since)}
@@ -71,6 +71,8 @@ http.createServer((req,res)=>{let b='';req.on('data',c=>b+=c).on('end',()=>{let 
  if(o.cmd==='force'){if(o.off)delete CTL.force[o.sym];else CTL.force[o.sym]=o}
  if(o.cmd==='fail')CTL.fail[o.method]=o.n;
  if(o.cmd==='halt')CTL.halted[o.sym]=!!o.on;
+ if(o.cmd==='hedging')CTL.hedging=!!o.on;
+ if(o.cmd==='closeOutside'){const t=B.trades[o.id];if(t&&t.state==='OPEN')B.closeAt(t,B.exitPx(t))}
  if(o.cmd==='untradeable')CTL.untradeable[o.sym]=!!o.on;
  if(o.cmd==='financing')for(const t of Object.values(B.trades))if(t.state==='OPEN'&&(!o.sym||t.sym===o.sym))t.financing=(t.financing||0)+o.amount;
  if(o.cmd==='failOrder'){CTL.failOrderN=CTL.orderN+o.nth}

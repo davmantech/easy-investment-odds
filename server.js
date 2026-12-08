@@ -31,12 +31,12 @@ const st = { data: {}, ai: saved.ai || {}, groups: saved.groups || [], alerts: s
   cash: saved.cash || [], lastTxn: saved.lastTxn ?? null, dayStartAt: saved.dayStartAt || 0,
   sweep: saved.sweep || null,
   spreadSeen: saved.spreadSeen || {},
-  po: saved.po || null, subs: saved.subs || [], targetsHit: saved.targetsHit || {}, pausedUntil: saved.pausedUntil || 0, summaryDay: saved.summaryDay || null, dayKey: saved.dayKey || null, dayStart: saved.dayStart ?? null, account: null, fxUSD: null, lastUpdate: 0, lastBars: 0, errors: [] };
+  po: saved.po || null, manual: saved.manual || [], others: saved.others || [], subs: saved.subs || [], targetsHit: saved.targetsHit || {}, pausedUntil: saved.pausedUntil || 0, summaryDay: saved.summaryDay || null, dayKey: saved.dayKey || null, dayStart: saved.dayStart ?? null, account: null, fxUSD: null, lastUpdate: 0, lastBars: 0, errors: [] };
 const secret = saved.secret || crypto.randomBytes(32).toString('hex');
 let vapid = saved.vapid || null;
 if (webpush) { if (!vapid) vapid = webpush.generateVAPIDKeys(); webpush.setVapidDetails('mailto:' + (process.env.CONTACT_EMAIL || 'owner@example.com'), vapid.publicKey, vapid.privateKey); }
 let saveT = null, saveDue = 0;
-function snapshot() { const o = { po: st.po, spreadSeen: st.spreadSeen, sweep: st.sweep, acctKey: ACCT_KEY, cash: st.cash.slice(-500), lastTxn: st.lastTxn, dayStartAt: st.dayStartAt, targetsHit: st.targetsHit, settings, pausedUntil: st.pausedUntil, summaryDay: st.summaryDay, ai: st.ai, groups: st.groups.slice(-200), alerts: st.alerts.slice(0, 100), last: st.last, lastAlert: st.lastAlert, subs: st.subs, dayKey: st.dayKey, dayStart: st.dayStart, secret, vapid }; return o; }
+function snapshot() { const o = { po: st.po, manual: st.manual, others: st.others, spreadSeen: st.spreadSeen, sweep: st.sweep, acctKey: ACCT_KEY, cash: st.cash.slice(-500), lastTxn: st.lastTxn, dayStartAt: st.dayStartAt, targetsHit: st.targetsHit, settings, pausedUntil: st.pausedUntil, summaryDay: st.summaryDay, ai: st.ai, groups: st.groups.slice(-200), alerts: st.alerts.slice(0, 100), last: st.last, lastAlert: st.lastAlert, subs: st.subs, dayKey: st.dayKey, dayStart: st.dayStart, secret, vapid }; return o; }
 function writeNow() { clearTimeout(saveT); saveT = null; saveDue = 0; const o = snapshot(); fs.writeFile(FILE + '.tmp', JSON.stringify(o), e => { if (!e) fs.rename(FILE + '.tmp', FILE, () => {}); }); }
 // batch saves for 0.3 s, but never hold one back longer than 2 s while the app is busy
 function save() { const now = Date.now(); if (!saveDue) saveDue = now + 2000; clearTimeout(saveT); if (now >= saveDue) return writeNow(); saveT = setTimeout(writeNow, Math.min(300, saveDue - now)); }
@@ -188,7 +188,8 @@ async function placeTrade(sym, seenEntry, auto) {
     const p = core.decide(sym);
     if (!p || !p.go) throw new Error(p ? `Not placing: ${p.action}. ${p.sub}` : 'No current plan for this market');
     if (seenEntry && Math.abs(p.entry - seenEntry) > .3 * p.risk) throw new Error('The price has moved since you looked. Please review the new plan and tap again.');
-    if (core.groups().some(g => g.sym === sym) || (st.others || []).some(t => t.sym === sym)) throw new Error('There is already an open trade on this market. The app only holds one trade per market, in one direction.');
+    if (core.groups().some(g => g.sym === sym)) throw new Error('The app already has a trade on this market. It only holds one of its own trades per market.');
+    if (st.account && st.account.hedging === false && (st.others || []).some(t => t.sym === sym && Math.sign(t.units) === -p.dir)) throw new Error('Your OANDA account has hedging off, so this trade would close your own opposite trade on this market instead of opening a new one.');
     const PO = p.mode === 'profit' ? p.po : null;
     if (PO) {
       if (LIVE) throw new Error('Profit-only trades work on the practice account only.');
@@ -221,7 +222,9 @@ async function closeGroup(g, why) {
 async function manageTrades() {
   const open = await withRetry(() => broker.openTrades()); const openIds = new Set(open.map(t => t.id));
   // trades in the OANDA account that the app did not open (e.g. placed in the OANDA app): shown, never managed
-  const mine = new Set(st.groups.flatMap(g => g.tradeIds)); st.others = open.filter(t => !mine.has(t.id));
+  const mine = new Set(st.groups.flatMap(g => g.tradeIds)), prevOthers = st.others || []; st.others = open.filter(t => !mine.has(t.id));
+  for (const t of prevOthers) if (!openIds.has(t.id)) { // a trade you opened yourself has closed: note its result (kept out of the app's daily limit)
+    try { const x = await broker.trade(t.id); st.manual = (st.manual || []).filter(m => Date.now() - m.t < 40 * 864e5); st.manual.push({ t: Date.now(), day: localDay(), id: t.id, sym: t.sym, pl: (x.realizedPL || 0) + (x.financing || 0) }); save(); } catch (e) {} }
   for (const t of st.others) if (t.sl == null && !st.lastAlert['nostop:' + t.id]) {
     st.lastAlert['nostop:' + t.id] = Date.now(); save();
     const m = core.meta(t.sym);
