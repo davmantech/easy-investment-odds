@@ -92,6 +92,13 @@ header{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;justify-cont
 .tr{display:grid;grid-template-columns:minmax(0,1.5fr) repeat(6,minmax(0,1fr)) auto;gap:10px;align-items:center;padding:12px 14px;border-radius:12px;background:var(--bg)}
 .tr b{font-family:"Inter Tight",Inter,sans-serif;font-size:17px}.tr .k{display:block;font-size:12px;color:var(--mute)}
 @media(max-width:1000px){.tr{grid-template-columns:1fr 1fr 1fr}.tr>:first-child,.tr>button{grid-column:1/-1}}
+.trd{border-radius:12px;background:var(--bg)}.trd+.trd{margin-top:8px}
+.trd>summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:12px;padding:12px 14px;min-height:48px}
+.trd>summary::-webkit-details-marker{display:none}
+.trd>summary b{font-family:"Inter Tight",Inter,sans-serif;font-size:17px}.trd>summary .k{display:block;font-size:12px;color:var(--mute)}
+.trd>summary .pl{margin-left:auto;text-align:right;white-space:nowrap}
+.trd>summary::after{content:"›";font-size:24px;line-height:1;color:var(--mute);transition:transform .15s}.trd[open]>summary::after{transform:rotate(90deg)}
+.trd>.tr{padding-top:0;background:none}
 @media(max-width:700px){.tr{grid-template-columns:1fr 1fr}.tr>:first-child{grid-column:1/-1}.tr>button{grid-column:1/-1}}
 </style>
 <div class="wrap">
@@ -324,7 +331,9 @@ function renderHero(){if(!D.marketOpen&&!D.mock&&!(D.account&&D.account.locked))
 function renderTrades(){const g=D.groups,o=D.others||[];$('#tradesCard').hidden=!g.length&&!o.length;if(!g.length&&!o.length)return;
  $('#trades').innerHTML=g.map(x=>{const m=mk(x.sym)||{name:x.sym,unit:'units'},upl=(x.live||[]).reduce((a,t)=>a+t.upl,0),left=(x.live&&x.live.length)?x.live.reduce((a,t)=>a+Math.abs(t.units),0):x.units;
   const v=x.volume||{units:left,unit:m.unit};
-  return `<div class="tr"><div><b class="${x.dir>0?'up':'down'}">${x.dir>0?'BUY':'SELL'} ${esc(m.name)}</b><span class="k">Opened ${esc(tloc(x.openedAt))}${x.auto?' · by auto-trading':''} · entry ${fp(x.entry)}</span></div>
+  const tag=x.mode==='profit'?(x.locked?' · profit locked':' · profit-only'):x.beMoved?' · stop at entry':'';
+  return `<details class="trd" data-tid="${esc(x.id)}" ${openT.has(x.id)?'open':''}><summary><span><b class="${x.dir>0?'up':'down'}">${x.dir>0?'BUY':'SELL'} ${esc(m.name)}</b><span class="k">${esc(tloc(x.openedAt))}${tag}</span></span><span class="pl"><b class="num ${upl>=0?'up':'down'}">${upl>=0?'+':''}${money(upl)}</b>${x.mode==='profit'&&x.margin?`<span class="k">${upl>=0?'+':''}${(upl/x.margin*100).toFixed(1)}% of committed</span>`:''}</span></summary>
+  <div class="tr"><div><span class="k">Opened ${esc(tloc(x.openedAt))}${x.auto?' · by auto-trading':''} · entry ${fp(x.entry)}</span></div>
   <div><span class="k">Volume</span><span class="num">${Math.round(v.units).toLocaleString('en-AU')} ${esc(v.unit)}${v.lots!=null?`<br><span class="mute small">${v.lots.toLocaleString('en-AU',{maximumFractionDigits:2})} lots</span>`:''}</span></div>
   <div><span class="k">Committed (margin)</span><span class="num">${x.margin!=null?money(x.margin):'–'}${x.value!=null?`<br><span class="mute small">value ${money(x.value)}</span>`:''}</span></div>
   <div><span class="k">At risk to stop</span><span class="num">${x.beMoved||x.atRisk<1?'<b class="up">Nothing ✓</b>':money(x.atRisk)}</span></div>
@@ -333,14 +342,17 @@ function renderTrades(){const g=D.groups,o=D.others||[];$('#tradesCard').hidden=
   <div><span class="k">Target${x.tp1!==x.tp2?'s':''}</span><span class="num">${x.mode==='profit'?'Trailing lock':fp(x.tp1,x.entry)+(x.tp1!==x.tp2?' / '+fp(x.tp2,x.entry):'')}</span></div>
   <button data-close="${esc(x.id)}">Close now</button>
   ${x.mode==='profit'&&x.po&&x.margin?`<div class="small" style="grid-column:1/-1"><b>Profit-only:</b> ${x.locked?`profit locked: closes at +${x.lockPct??x.po.lock}% (about +${money(x.margin*(x.lockPct??x.po.lock)/100)}) or better, trailing ${x.po.trail??5}% behind the best profit`:`locks profit once up +${x.po.lock}% (+${money(x.margin*x.po.lock/100)}), then trails ${x.po.trail??5}% behind the best. No normal stop loss or fixed take-profit`}. Now ${upl>=0?'+':''}${(upl/x.margin*100).toFixed(1)}% of the money committed.</div>`:''}
-  ${(x.live||[]).length>1?`<div class="small mute" style="grid-column:1/-1">Placed as ${x.live.length} trades at OANDA (that's why OANDA lists ${x.live.length}): ${x.live.map((t,i)=>`part ${i+1} ${Math.abs(t.units).toLocaleString('en-AU')} ${esc(m.unit)}, take profit ${fp(t.tp,x.entry)}, ${t.upl>=0?'+':''}${money(t.upl)}`).join(' · ')}</div>`:''}</div>`}).join('')
-  + (o.length?`<div class="small" style="margin-top:6px"><b>Opened outside the app</b> <span class="mute">(in the OANDA app or website; shown here so the numbers match, but Easy Investment Odds doesn't manage these)</span></div>`+o.map(t=>`<div class="tr"><div><b class="${t.units>0?'up':'down'}">${t.units>0?'BUY':'SELL'} ${esc(t.name)}</b><span class="k">Opened ${esc(tloc(t.openTime))} · entry ${fp(t.price)}</span></div>
+  ${(x.live||[]).length>1?`<div class="small mute" style="grid-column:1/-1">Placed as ${x.live.length} trades at OANDA (that's why OANDA lists ${x.live.length}): ${x.live.map((t,i)=>`part ${i+1} ${Math.abs(t.units).toLocaleString('en-AU')} ${esc(m.unit)}, take profit ${fp(t.tp,x.entry)}, ${t.upl>=0?'+':''}${money(t.upl)}`).join(' · ')}</div>`:''}</div></details>`}).join('')
+  + (o.length?`<div class="small" style="margin-top:6px"><b>Opened outside the app</b> <span class="mute">(in the OANDA app or website; shown here so the numbers match, but Easy Investment Odds doesn't manage these)</span></div>`+o.map(t=>`<details class="trd" data-tid="o${esc(t.id)}" ${openT.has('o'+t.id)?'open':''}><summary><span><b class="${t.units>0?'up':'down'}">${t.units>0?'BUY':'SELL'} ${esc(t.name)}</b><span class="k">${esc(tloc(t.openTime))} · outside the app${t.sl==null?' · <b class="down" style="font-size:12px">no stop loss</b>':''}</span></span><span class="pl"><b class="num ${t.upl>=0?'up':'down'}">${t.upl>=0?'+':''}${money(t.upl)}</b></span></summary>
+  <div class="tr"><div><span class="k">Opened ${esc(tloc(t.openTime))} · entry ${fp(t.price)}</span></div>
   <div><span class="k">Volume</span><span class="num">${Math.abs(t.units).toLocaleString('en-AU')} ${esc(t.unit)}</span></div>
   <div><span class="k">Committed (margin)</span><span class="num">${t.margin!=null?money(t.margin):'–'}</span></div>
   <div><span class="k">Stop</span><span class="num">${t.sl!=null?fp(t.sl,t.price):'<b class="warn">none</b>'}</span></div>
   <div><span class="k">Profit / loss now</span><b class="num ${t.upl>=0?'up':'down'}">${t.upl>=0?'+':''}${money(t.upl)}</b></div>
   <div><span class="k">Take profit</span><span class="num">${t.tp!=null?fp(t.tp,t.price):'none'}</span></div><button data-closeo="${esc(t.id)}">Close now</button>
-  ${t.sl==null?`<div class="small down" style="grid-column:1/-1"><b>No stop loss:</b> nothing limits how much this trade can lose. Its losses count towards your daily limit. Close it here, or add a stop in OANDA.</div>`:''}</div>`).join(''):'')}
+  ${t.sl==null?`<div class="small down" style="grid-column:1/-1"><b>No stop loss:</b> nothing limits how much this trade can lose. Its losses count towards your daily limit. Close it here, or add a stop in OANDA.</div>`:''}</div></details>`).join(''):'')}
+// remember which trades are expanded, so the live refresh doesn't fold them back up
+const openT=new Set();document.addEventListener('toggle',e=>{const d=e.target;if(d.classList&&d.classList.contains('trd'))d.open?openT.add(d.dataset.tid):openT.delete(d.dataset.tid)},true);
 function meterHTML(sc){const w=Math.abs(sc)/2;return `<div class="meter" aria-label="Score ${Math.round(sc)}"><i style="${sc>=0?'left:50%':'right:50%'};width:${w}%;background:var(--${sc>=0?'up':'down'})"></i></div>`}
 function renderWatch(){$('#watch').innerHTML=D.markets.map(x=>{const p=x.plan,bt=x.bt;
  const badge=p?(p.go?`<span class="badge ${p.dir>0?'up':'down'}">${p.dir>0?'BUY':'SELL'} · ${esc(p.conf)}</span>`:'<span class="badge">WAIT</span>'):'';
