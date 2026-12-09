@@ -31,12 +31,12 @@ const st = { data: {}, ai: saved.ai || {}, groups: saved.groups || [], alerts: s
   cash: saved.cash || [], lastTxn: saved.lastTxn ?? null, dayStartAt: saved.dayStartAt || 0,
   sweep: saved.sweep || null,
   spreadSeen: saved.spreadSeen || {},
-  po: saved.po || null, manual: saved.manual || [], others: saved.others || [], subs: saved.subs || [], targetsHit: saved.targetsHit || {}, pausedUntil: saved.pausedUntil || 0, summaryDay: saved.summaryDay || null, dayKey: saved.dayKey || null, dayStart: saved.dayStart ?? null, account: null, fxUSD: null, lastUpdate: 0, lastBars: 0, errors: [] };
+  po: saved.po || null, month: saved.month || {}, manual: saved.manual || [], others: saved.others || [], subs: saved.subs || [], targetsHit: saved.targetsHit || {}, pausedUntil: saved.pausedUntil || 0, summaryDay: saved.summaryDay || null, dayKey: saved.dayKey || null, dayStart: saved.dayStart ?? null, account: null, fxUSD: null, lastUpdate: 0, lastBars: 0, errors: [] };
 const secret = saved.secret || crypto.randomBytes(32).toString('hex');
 let vapid = saved.vapid || null;
 if (webpush) { if (!vapid) vapid = webpush.generateVAPIDKeys(); webpush.setVapidDetails('mailto:' + (process.env.CONTACT_EMAIL || 'owner@example.com'), vapid.publicKey, vapid.privateKey); }
 let saveT = null, saveDue = 0;
-function snapshot() { const o = { po: st.po, manual: st.manual, others: st.others, spreadSeen: st.spreadSeen, sweep: st.sweep, acctKey: ACCT_KEY, cash: st.cash.slice(-500), lastTxn: st.lastTxn, dayStartAt: st.dayStartAt, targetsHit: st.targetsHit, settings, pausedUntil: st.pausedUntil, summaryDay: st.summaryDay, ai: st.ai, groups: st.groups.slice(-200), alerts: st.alerts.slice(0, 100), last: st.last, lastAlert: st.lastAlert, subs: st.subs, dayKey: st.dayKey, dayStart: st.dayStart, secret, vapid }; return o; }
+function snapshot() { const o = { po: st.po, month: st.month, manual: st.manual, others: st.others, spreadSeen: st.spreadSeen, sweep: st.sweep, acctKey: ACCT_KEY, cash: st.cash.slice(-500), lastTxn: st.lastTxn, dayStartAt: st.dayStartAt, targetsHit: st.targetsHit, settings, pausedUntil: st.pausedUntil, summaryDay: st.summaryDay, ai: st.ai, groups: st.groups.slice(-200), alerts: st.alerts.slice(0, 100), last: st.last, lastAlert: st.lastAlert, subs: st.subs, dayKey: st.dayKey, dayStart: st.dayStart, secret, vapid }; return o; }
 function writeNow() { clearTimeout(saveT); saveT = null; saveDue = 0; const o = snapshot(); fs.writeFile(FILE + '.tmp', JSON.stringify(o), e => { if (!e) fs.rename(FILE + '.tmp', FILE, () => {}); }); }
 // batch saves for 0.3 s, but never hold one back longer than 2 s while the app is busy
 function save() { const now = Date.now(); if (!saveDue) saveDue = now + 2000; clearTimeout(saveT); if (now >= saveDue) return writeNow(); saveT = setTimeout(writeNow, Math.min(300, saveDue - now)); }
@@ -109,7 +109,7 @@ async function withRetry(fn, tries = 3) {
 // After one full download, fetch only the latest candles and merge them in (much lighter on OANDA)
 function mergeBars(old, recent) {
   const m = new Map(old.map(b => [b.t, b])); for (const b of recent) m.set(b.t, b);
-  return [...m.values()].sort((a, b) => a.t - b.t).slice(-5000);
+  return [...m.values()].sort((a, b) => a.t - b.t).slice(-10000);
 }
 async function refreshMarkets() {
   const list = settings.watch;
@@ -121,7 +121,7 @@ async function refreshMarkets() {
       if (d.raw && d.raw.length >= 900 && Date.now() - (d.rawFull || 0) < 6 * 36e5) bars = mergeBars(d.raw, await withRetry(() => broker.candles(sym, 60)));
       else {
         // full history; if OANDA keeps timing out on the big request, fall back to smaller ones (still enough for the analysis)
-        let err; for (const n of [5000, 3000, 1500]) { try { bars = await withRetry(() => broker.candles(sym, n), 2); break; } catch (e) { err = e; } }
+        let err; for (const n of [10000, 5000, 3000, 1500]) { try { bars = await withRetry(() => n > 5000 && broker.candlesLong ? broker.candlesLong(sym, n) : broker.candles(sym, n), 2); break; } catch (e) { err = e; } }
         if (!bars) throw err; d.rawFull = Date.now();
       }
       d.raw = bars;
@@ -129,13 +129,15 @@ async function refreshMarkets() {
       const last = bars[bars.length - 1]; d.forming = last && last.complete === false ? last : null;
       if (d.forming) bars = bars.slice(0, -1);
       if (bars.length < 900) throw new Error('Not enough price history from the broker');
+      // daily and weekly candles for the bigger trend, refreshed every 2 hours (finished candles only)
+      if (!d.htf || Date.now() - (d.htfAt || 0) > 2 * 36e5) { try { const [dd, ww] = await Promise.all([withRetry(() => broker.candles(sym, 400, 'D')), withRetry(() => broker.candles(sym, 120, 'W'))]); d.htf = { d: dd.filter(b => b.complete !== false), w: ww.filter(b => b.complete !== false) }; d.htfAt = Date.now(); } catch (e) { if (!d.htf) d.htf = null; } }
       // Use the real gap only while the market is open (weekend quotes are very wide); otherwise the usual gap seen when open.
       const pr = prices[sym], openNow = st.openBySym ? st.openBySym[sym] !== false : st.marketOpenNow !== false; st.spreadSeen = st.spreadSeen || {};
       if (openNow && pr && pr.spread > 0) st.spreadSeen[sym] = st.spreadSeen[sym] ? st.spreadSeen[sym] * .9 + pr.spread * .1 : pr.spread;
       d.liveSpread = openNow && pr ? pr.spread : null; if (pr && pr.mid) { d.px = pr.mid; d.pxAt = Date.now(); }
       d.spread = st.spreadSeen[sym] || (EIOCore.KNOWN[sym] && EIOCore.KNOWN[sym].spread) || (pr ? pr.spread : 0);
       const P = EIOCore.poOf(settings);
-      d.a = E.analyze(bars, { minRank: 2, spread: d.spread || 0, revRelax: sym === 'XAU_USD', po: { ...P, lev: core.leverage(sym), rebound: !!settings.rebound, reversal: settings.reversal !== false, tzMin, cutIn } });
+      d.a = E.analyze(bars, { minRank: 2, spread: d.spread || 0, revRelax: sym === 'XAU_USD', htf: d.htf, po: { ...P, lev: core.leverage(sym), rebound: !!settings.rebound, reversal: settings.reversal !== false, tzMin, cutIn } });
       d.pat = core.patterns(d.a); d.err = null; d.ts = Date.now();
       d.failSince = null;
     } catch (e) {
@@ -190,6 +192,7 @@ async function placeTrade(sym, seenEntry, auto) {
     if (seenEntry && Math.abs(p.entry - seenEntry) > .3 * p.risk) throw new Error('The price has moved since you looked. Please review the new plan and tap again.');
     if (core.groups().some(g => g.sym === sym)) throw new Error('The app already has a trade on this market. It only holds one of its own trades per market.');
     if (st.account && st.account.hedging === false && (st.others || []).some(t => t.sym === sym && Math.sign(t.units) === -p.dir)) throw new Error('Your OANDA account has hedging off, so this trade would close your own opposite trade on this market instead of opening a new one.');
+    { const sb = core.sameBet(sym, p.dir); if (sb) throw new Error('A similar trade is already open, so this would double the same bet.'); }
     const PO = p.mode === 'profit' ? p.po : null;
     if (PO) {
       if (LIVE) throw new Error('Profit-only trades work on the practice account only.');
@@ -279,7 +282,14 @@ async function manageTrades() {
       await notify(`Trade finished: ${m.name} ${pl >= 0 ? '+' : ''}${core.money(pl)}`, `Your ${g.dir > 0 ? 'BUY' : 'SELL'} is fully closed${how}.`, { sym: g.sym, kind: 'closed', dir: pl >= 0 ? 1 : -1 });
       continue;
     }
-    if (g.mode === 'profit') continue; // no time stop or early close on a turn: Profit-only trades wait for a profit
+    if (g.mode === 'profit') { // no early close on a turn; but losing trades are closed after 3 days, and before the weekend
+      const NP = EIOCore.poOf(settings), upl = (g.live || []).reduce((a, t) => a + (t.upl || 0), 0);
+      if (upl < 0 && st.openBySym?.[g.sym] !== false) {
+        if (Date.now() - g.openedAt > NP.maxDays * 864e5) await closeGroup(g, `time limit: still losing after ${NP.maxDays} days`);
+        else if (NP.weekendClose && weekendSoon(g.sym)) await closeGroup(g, 'weekend rule: losing trade closed before the weekend');
+      }
+      continue;
+    }
     if (Date.now() - g.openedAt > 24 * 36e5 && st.openBySym?.[g.sym] !== false) { // keeps trying each check until it is closed (e.g. if the first try hit a closed market)
       await closeGroup(g, 'closed after 24 hours as planned');
       if (!g.flags.time) { g.flags.time = 1; save(); await notify(`Closing ${m.name} after 24 hours`, 'It didn\'t reach the stop or the target in time, so the app closed it as planned.', { sym: g.sym, kind: 'time' }); }
@@ -324,14 +334,14 @@ async function poCheck() {
     for (const g of list) { const u = poUpl(g), open = st.openBySym ? st.openBySym[g.sym] !== false : true;
       if (u > 0 && open) { await closeGroup(g, `${poCutAt().kind === 'midnight' ? 'midnight' : 'morning'} close: closed in profit`); closed++; sum += u; } }
     const kind = st.po.cut === 'old' ? null : poCutAt().kind;
-    st.po.hold = kind === 'morning' ? { at: Date.now(), closed: {}, ok: {} } : null; // after the morning close: wait for the next trading period
+    st.po.hold = kind === 'morning' ? { at: +poCutAt().key || Date.now(), closed: {}, ok: {} } : null; // after the morning close: wait for the next trading period (timed from the close itself, in case the server was asleep)
     st.po.cut = poCut(); st.po.permits = Math.max(0, P.slots - (list.length - closed)); save();
     if (closed) await notify('Profit-only: profits closed', `Closed ${closed} trade${closed > 1 ? 's' : ''} in profit (about +${core.money(sum)}). ${list.length - closed} losing trade${list.length - closed === 1 ? '' : 's'} kept open. Up to ${st.po.permits} new position${st.po.permits === 1 ? '' : 's'} can open ${st.po.hold ? 'once markets reopen after the daily break' : 'now'}.`, { kind: 'info' });
   }
   const H = st.po.hold;
   if (H) { // a market counts as reopened once the app has seen it closed for its daily break and open again
     for (const sym of settings.watch) { const o = st.openBySym ? st.openBySym[sym] !== false : true; if (!o) H.closed[sym] = 1; else if (H.closed[sym]) H.ok[sym] = 1; }
-    if (Date.now() - H.at > 4 * 36e5) st.po.hold = null; // safety: never wait more than 4 hours
+    if (Date.now() - H.at > 90 * 6e4) st.po.hold = null; // every market's daily break is over within 90 minutes of the morning close
   }
   const total = list.reduce((a, g) => a + poUpl(g), 0);
   if (list.length && st.account && total <= -st.account.balance * P.net / 100) { // safety net
@@ -340,6 +350,27 @@ async function poCheck() {
     await notify('Profit-only safety net', `The Profit-only trades together lost ${core.money(-total)} (${P.net}% of your balance), so the app closed them all. The strategy rests until ${core.tloc(st.po.pausedUntil)}.`, { kind: 'kill' });
   }
 }
+// ---------- monthly loss limit: -6% halves trade sizes, -10% stops auto-trading until you switch it back on ----------
+async function checkMonthly() {
+  if (!st.account) return; const mk = localDay().slice(0, 7), M = st.month = st.month || {};
+  if (M.key !== mk) { st.month = { key: mk, start: st.account.balance }; save(); return; }
+  const pl = performance().month.pl + core.openLoss(), pct = pl / (M.start || st.account.balance) * 100; M.pct = pct;
+  if (pct <= -6 && !M.half) { M.half = true; save(); await notify('This month is down 6%', `The app's trades are down ${core.money(-pl)} this month, so every new trade is half size until next month.`, { kind: 'pause' }); }
+  if (pct <= -10 && !M.stopped && !M.ack) { M.stopped = true; if (settings.autoTrade) settings.autoTrade = false; save();
+    await notify('Auto-trading stopped for the month', `The app's trades are down ${pct.toFixed(1)}% this month. Auto-trading is off until you switch it back on. Successful traders avoid double-digit losing months.`, { kind: 'kill' }); }
+  st.monthHalf = M.half ? mk : null;
+}
+// ---------- results per strategy; a strategy that loses over its last 30+ trades is paused ----------
+function strategyStats() {
+  const by = {}; for (const g of st.groups.filter(g => g.closed && g.closedAt).sort((a, b) => a.closedAt - b.closedAt)) { const k = (g.mode === 'profit' ? 'Profit-only ' : '') + (g.strategy || 'trend'); (by[k] = by[k] || []).push(g); }
+  const out = {}, paused = {};
+  for (const [k, list] of Object.entries(by)) { const L = list.slice(-50), Rs = L.map(g => g.R).filter(r => r != null && isFinite(r)), weeks = {};
+    for (const g of L) { const w = keyOf.week(g.closedAt); weeks[w] = (weeks[w] || 0) + (g.pl || 0); }
+    const o = { n: L.length, win: L.filter(g => g.pl > 0).length / L.length, avgR: Rs.length ? Rs.reduce((a, r) => a + r, 0) / Rs.length : 0, pl: L.reduce((a, g) => a + (g.pl || 0), 0), worst: Math.min(...L.map(g => g.pl || 0)), worstWeek: Math.min(0, ...Object.values(weeks)) };
+    out[k] = o; if (o.n >= 30 && o.avgR < 0) paused[k] = { n: o.n, avgR: o.avgR }; }
+  st.stratStats = out; st.stratPaused = paused;
+}
+function weekendSoon(sym) { const t = Date.now(); return core.symOpen(sym, new Date(t)) && !core.symOpen(sym, new Date(t + 30 * 6e4)) && core.nextOpen(t + 30 * 6e4, sym) - t > 24 * 36e5; }
 // ---------- overnight safeguards for auto-trading ----------
 function localMidnightAfter(t) { // next midnight in the user's time zone (15-minute steps cover half-hour zones like Adelaide)
   const day = new Date(t).toLocaleDateString('en-CA', { timeZone: settings.tz }); let c = Math.ceil(t / 9e5) * 9e5;
@@ -502,7 +533,7 @@ async function tick(force) {
           else await notify(`${p.dir > 0 ? 'BUY' : 'SELL'} ${m.name} now · ${p.conf} confidence`, `${p.why.slice(0, 2).join('. ')}. Open the app and tap "Place this trade" — it sets the stop and targets for you.`, { sym, kind: 'signal', dir: p.dir });
         }
     });
-    await phase('Daily checks', async () => { await checkLossPause(); await checkTargets(); applyTargetMode(); for (const sym of settings.watch) core.decide(sym); await dailySummary(); });
+    await phase('Daily checks', async () => { strategyStats(); await checkMonthly(); await checkLossPause(); await checkTargets(); applyTargetMode(); for (const sym of settings.watch) core.decide(sym); await dailySummary(); });
     await watchOutage(acctOk && tradesOk);
     if (acctOk && tradesOk) st.lastUpdate = Date.now(); save();
   } catch (e) { noteErr(e.message); }
@@ -544,7 +575,7 @@ function stateJSON() {
     return { open: sOpen, opensLabel: sOpen ? null : core.openLabel(core.nextOpen(null, sym)), sym, name: m.name, unit: m.unit, fx: m.fx, price, chg, err: d.err || null, ts: d.ts || null, spread: d.spread,
       plan: p || null, tap: p && p.go ? core.tapText(p) : null,
       bt: a ? { n: a.bt.n, winRate: a.bt.winRate, avgR: a.bt.avgR, pf: isFinite(a.bt.pf) ? a.bt.pf : 99, maxDD: a.bt.maxDD, days: a.bt.days } : null,
-      pot: a && a.po ? { n: a.po.n, wins: a.po.wins, avg: a.po.avg, locks: a.po.locks, disasters: a.po.disasters, stuck: a.po.stuck, medHours: a.po.medHours, overnight: a.po.overnight, worstDip: a.po.worstDip, days: a.po.days, byHour: a.po.byHour.map(h => ({ n: h.n, wins: h.wins, avg: h.avg })), rev: a.po.byKind.reversal } : null, obos: a ? a.obos : null,
+      pot: a && a.po ? { n: a.po.n, wins: a.po.wins, avg: a.po.avg, locks: a.po.locks, disasters: a.po.disasters, stuck: a.po.stuck, medHours: a.po.medHours, overnight: a.po.overnight, worstDip: a.po.worstDip, days: a.po.days, byHour: a.po.byHour.map(h => ({ n: h.n, wins: h.wins, avg: h.avg })), rev: a.po.byKind.reversal } : null, obos: a ? a.obos : null, htf: a ? a.htf : null, vol: a && a.vol ? { ratio: a.vol.ratio } : null,
       rbt: a && a.reb ? { n: a.reb.bt.n, winRate: a.reb.bt.winRate, avgR: a.reb.bt.avgR, pf: isFinite(a.reb.bt.pf) ? a.reb.bt.pf : 99, maxDD: a.reb.bt.maxDD, days: a.reb.bt.days } : null,
       factors: a && a.last ? a.last.factors : null, pat: d.pat || null, ai: st.ai[sym] || null, chart: chartFor(sym) };
   });
@@ -557,7 +588,7 @@ function stateJSON() {
   const marketInfo = { open: mOpen, nextOpen: nOpen, nextOpenLabel: nOpen ? core.openLabel(nOpen) : null, weekend: !mOpen && core.isWeekendClose() };
   const P = EIOCore.poOf(settings), pol = poGroups();
   const po = { on: settings.strategy === 'profit', ...P, open: pol.length, permits: st.po ? st.po.permits : P.slots, pausedUntil: st.po && st.po.pausedUntil > Date.now() ? st.po.pausedUntil : 0, hold: !!(st.po && st.po.hold), rollLabel: core.rollLabel(), openPL: pol.reduce((a, g) => a + poUpl(g), 0) };
-  return { po, marketInfo, sweep, plan: targetPlan(), perf: performance(), auto, mock: MOCK, live: LIVE, news: !!process.env.ANTHROPIC_API_KEY, push: !!webpush, settings, account: acct, marketOpen: (MOCK && !process.env.MOCK_CLOSED) || core.marketOpen(), sessions: core.sessions(), lastUpdate: st.lastUpdate,
+  return { po, month: st.month ? { pct: st.month.pct || 0, half: !!st.month.half, stopped: !!st.month.stopped } : null, stratStats: st.stratStats || {}, stratPaused: st.stratPaused || {}, marketInfo, sweep, plan: targetPlan(), perf: performance(), auto, mock: MOCK, live: LIVE, news: !!process.env.ANTHROPIC_API_KEY, push: !!webpush, settings, account: acct, marketOpen: (MOCK && !process.env.MOCK_CLOSED) || core.marketOpen(), sessions: core.sessions(), lastUpdate: st.lastUpdate,
     others: (st.others || []).map(t => ({ ...t, name: core.meta(t.sym).name, unit: core.meta(t.sym).unit })), brokerOpen: (st.others || []).length + core.groups().reduce((a, g) => a + (g.live ? g.live.length : g.tradeIds.length), 0),
     markets, groups: core.groups().map(tradeView), history: st.groups.filter(g => g.closed).slice(-20).reverse(), alerts: st.alerts.slice(0, 50), errors: st.errors.slice(0, 5), known: Object.keys(EIOCore.KNOWN).map(k => ({ sym: k, name: EIOCore.KNOWN[k].name })) };
 }
@@ -625,9 +656,10 @@ const server = http.createServer(async (req, res) => {
         save(); tick(true); return send(res, 200, { ok: true, settings });
       }
       if (p === '/api/settings') {
+        const wasAuto = settings.autoTrade;
         const num = (v, lo, hi, d) => { v = +v; return isNaN(v) ? d : Math.min(hi, Math.max(lo, v)); };
         settings.risk = num(b.risk, .1, 5, settings.risk); settings.dayLimit = num(b.dayLimit, .5, 10, settings.dayLimit); settings.maxOpen = Math.round(num(b.maxOpen, 1, 5, settings.maxOpen));
-        settings.alertRank = b.alertRank == 3 ? 3 : b.alertRank == 1 ? 1 : 2; settings.maxMarginPct = Math.round(num(b.maxMarginPct, 5, 100, settings.maxMarginPct || 20)); settings.autoTrade = !!b.autoTrade && !LIVE;
+        settings.alertRank = b.alertRank == 3 ? 3 : b.alertRank == 1 ? 1 : 2; settings.maxMarginPct = Math.round(num(b.maxMarginPct, 5, 100, settings.maxMarginPct || 20)); settings.autoTrade = !!b.autoTrade && !LIVE; if (!wasAuto && settings.autoTrade && st.month && st.month.stopped) { st.month.ack = true; st.month.stopped = false; } /* you switched it back on after the monthly stop */
         settings.maxPerDay = Math.round(num(b.maxPerDay, 1, 20, settings.maxPerDay)); settings.lossPause = Math.round(num(b.lossPause, 0, 10, settings.lossPause));
         settings.targetDay = num(b.targetDay, 0, 1e7, settings.targetDay); settings.targetWeek = num(b.targetWeek, 0, 1e7, settings.targetWeek); settings.targetMonth = num(b.targetMonth, 0, 1e7, settings.targetMonth);
         if (b.smartSize !== undefined) settings.smartSize = !!b.smartSize;

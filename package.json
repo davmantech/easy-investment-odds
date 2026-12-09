@@ -7,7 +7,7 @@
   "scripts": {
     "start": "node server.js",
     "simulate": "OANDA_MOCK=1 APP_PASSWORD=demo node server.js",
-    "test": "node test/unit1.js && node test/unit2.js && node test/t_normal.js && node test/t_po.js && node test/t_misc.js"
+    "test": "node test/unit1.js && node test/unit2.js && node test/unit3.js && node test/t_normal.js && node test/t_po.js && node test/t_misc.js && node test/t_risk.js"
   },
   "engines": {
     "node": ">=20"

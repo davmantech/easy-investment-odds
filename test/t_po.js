@@ -5,7 +5,7 @@ const pct=(g,price)=>{const lev={EUR_USD:30,GBP_USD:30,AUD_USD:30,XAU_USD:20,WTI
  const D='/tmp/eioh-data-po';const t0=at('Australia/Adelaide',2026,12,9,10,0);await T.start(D,t0,true);CLK=t0;
  await T.settings({watch:W,goodSessions:false,autoTrade:true});
  let r=await api('/api/mode',{mode:'profit'});check(r.ok,'Profit-only mode on');
- for(const s of W)await ctl({cmd:'force',sym:s,score:90});
+ for(const s of W)await ctl({cmd:'force',sym:s,score:s==='AUD_USD'?-90:90}); // AUD sell = a stronger-dollar bet, so the same-bet cap (2 per side) isn't hit
  await adv();await tick();let s=await state();
  check(s.groups.length===4&&s.po.permits===0,'opens exactly 4 positions, no permits left',`${s.groups.length} open, permits ${s.po.permits}`);
  const fifth=W.find(x=>!s.groups.some(g=>g.sym===x));const m5=s.markets.find(x=>x.sym===fifth);
@@ -38,19 +38,19 @@ const pct=(g,price)=>{const lev={EUR_USD:30,GBP_USD:30,AUD_USD:30,XAU_USD:20,WTI
  check(s.groups.some(g=>['EUR_USD','GBP_USD'].includes(g.sym)),'after the 8:29–8:35 currency break, currency trades reopen',`open ${s.groups.map(g=>g.sym).join(',')}`);
  // P6 disaster stop on AUD
  const ga2=s.groups.find(g=>g.sym==='AUD_USD');const permBefore=s.po.permits,openBefore=s.groups.map(g=>g.sym).join(',');
- await adv();await ctl({cmd:'price',sym:'AUD_USD',p:pct(ga2)(-52)});await tick();s=await state();h=s.history.find(x=>x.id===ga2.id);
- check(h&&/disaster/.test(h.how),'disaster stop at −50% of the committed money',h&&`${h.how} ${h.pl.toFixed(0)}`);
+ await adv();await ctl({cmd:'price',sym:'AUD_USD',p:pct(ga2)(-26)});await tick();s=await state();h=s.history.find(x=>x.id===ga2.id);
+ check(h&&/disaster/.test(h.how),'disaster stop at −25% of the committed money',h&&`${h.how} ${h.pl.toFixed(0)}`);
  await adv(1);await tick();s=await state();check(!s.groups.some(g=>g.sym==='AUD_USD'),'after a disaster stop, that market rests instead of reopening straight away',`permits ${permBefore} -> ${s.po.permits}; open before ${openBefore}, now ${s.groups.map(g=>g.sym).join(',')}`);
- // P5 safety net (2 positions open here, so the test lowers the net to 6% of the balance)
- await api('/api/mock-po',{net:6});
- for(const g of s.groups)await ctl({cmd:'price',sym:g.sym,p:pct(g)(-34)});
+ // P5 safety net (2 positions open here, so the test lowers the net to 4% of the balance; each falls 22%, inside the 25% disaster stop)
+ await api('/api/mock-po',{net:4});
+ for(const g of s.groups)await ctl({cmd:'price',sym:g.sym,p:pct(g)(-22)});
  await adv();await tick();await adv(1);await tick();s=await state();
  check(s.groups.length===0&&s.po.pausedUntil>0,'safety net: all Profit-only trades closed when together past the net, strategy rests',`open ${s.groups.length}, paused ${s.po.pausedUntil?new Date(s.po.pausedUntil).toISOString():0}`);
  // restart: is the rest remembered?
  await T.sleep(1200);await T.stop();await T.start(D,CLK,false);await tick();s=await state();note(`After restart: settings kept: watch ${s.settings.watch.join(',')}, auto ${s.settings.autoTrade}, mode ${s.settings.strategy}`);
  check(s.po.pausedUntil>0,'the safety-net rest survives a server restart (e.g. a Render redeploy)',`pausedUntil after restart: ${s.po.pausedUntil}, open ${s.groups.length}`);
  // P9 winter: the morning close follows the New York rollover (6:25 am in July) and trades reopen after the 6:29-6:35 break
- await setT(at('Australia/Adelaide',2027,7,14,5,30));await T.relogin();await api('/api/settings',{...(await state()).settings,resume:true});for(const x of W)await ctl({cmd:'force',sym:x,score:90});await tick();await adv(1);await tick();s=await state();
+ await setT(at('Australia/Adelaide',2027,7,14,5,30));await T.relogin();await api('/api/settings',{...(await state()).settings,resume:true});for(const x of W)await ctl({cmd:'force',sym:x,score:x==='AUD_USD'?-90:90});await tick();await adv(1);await tick();s=await state();
  note(`Winter: open before the morning close: ${s.groups.map(g=>g.sym).join(',')||'none'}`);
  for(const g of s.groups)await ctl({cmd:'price',sym:g.sym,p:pct(g)(3)});
  await setT(at('Australia/Adelaide',2027,7,14,6,26));await tick();await adv(1);await tick();s=await state();

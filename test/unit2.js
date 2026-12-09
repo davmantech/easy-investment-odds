@@ -40,7 +40,7 @@ if(a){
   st5.data.EUR_USD=D('EUR_USD',aP,.00014);const p5=C5.decide('EUR_USD');
   console.log('profit-only plan:',p5.action,'| units',p5.units,'| margin',p5.margin&&p5.margin.toFixed(0),'| sl',p5.sl&&p5.sl.toFixed(5),'| lockAt',p5.lockAt&&p5.lockAt.toFixed(5));
   if(p5.mode==='profit'){const price=p5.entry;ok(Math.abs(p5.margin-10000)<p5.margin/p5.units*2,'PO margin = 10% of balance');
-   ok(Math.abs(Math.abs(price-p5.sl)/price-0.5/30)<1e-9,'PO disaster stop = 50% of margin (1.67% move at 30:1)');
+   ok(Math.abs(Math.abs(price-p5.sl)/price-0.25/30)<1e-9,'PO disaster stop = 25% of margin (0.83% move at 30:1)');
    ok(Math.abs(Math.abs(p5.lockAt-price)/price-0.1/30)<1e-9,'PO lock at 10% of margin');
    ok(p5.tp1==null,'PO has no take profit');}
   // PO uses the 10% net as its daily room

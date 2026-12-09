@@ -11,7 +11,7 @@ global.Date=FakeDate;
 const LEV=s=>['EUR_USD','GBP_USD','USD_JPY','AUD_USD','USD_CHF','USD_CAD','NZD_USD'].includes(s)?30:s==='XAU_USD'?20:10;
 const BASE={XAU_USD:2650,WTICO_USD:70,BCO_USD:74,EUR_USD:1.08,GBP_USD:1.27,USD_JPY:150,AUD_USD:.66,XAG_USD:31};
 const SPR={XAU_USD:.4,WTICO_USD:.03,BCO_USD:.03,EUR_USD:.00014,GBP_USD:.0002,USD_JPY:.016,AUD_USD:.00016,XAG_USD:.03};
-const CTL={force:{},fail:{},halted:{},untradeable:{},orderN:0,failOrderN:0,log:[]};
+const CTL={htf:{},force:{},fail:{},halted:{},untradeable:{},orderN:0,failOrderN:0,log:[]};
 let B=null;
 class SB{
  constructor(){this.env='practice';this.mock=true;const s=(()=>{try{return JSON.parse(fs.readFileSync(SF,'utf8'))}catch(e){return null}})();
@@ -29,7 +29,8 @@ class SB{
   const last=h[h.length-1];last.c=this.price[sym];last.h=Math.max(last.h,last.c);last.l=Math.min(last.l,last.c);
   if(h.length>5200)h.splice(0,h.length-5000);return h}
  async instruments(){return {}}
- async candles(sym,count,gran){this.chk('candles');const h=this.history(sym);if(gran&&gran!=='M15')return h.slice(-50).map(b=>({...b}));const out=h.slice(-(count||500)).map(b=>({...b,complete:true}));out[out.length-1].complete=false;return out}
+ async candles(sym,count,gran){this.chk('candles');const h=this.history(sym);if(gran==='D'||gran==='W'){const dir=CTL.htf[sym];if(!dir)return [];const ms=gran==='D'?864e5:7*864e5,N=gran==='D'?300:110,p=this.price[sym],out=[];for(let k=N;k>=1;k--){const c=p*(1-(dir==='up'?1:-1)*k*.002*(gran==='D'?1:5));out.push({t:Math.floor(NOW/ms)*ms-k*ms,o:c,h:c*1.003,l:c*.997,c,complete:true})}return out}
+  if(gran&&gran!=='M15')return h.slice(-50).map(b=>({...b}));const out=h.slice(-(count||500)).map(b=>({...b,complete:true}));out[out.length-1].complete=false;return out}
  async pricing(list){this.chk('pricing');const o={};for(const s of list)o[s]={bid:this.bid(s),ask:this.ask(s),mid:this.price[s],spread:SPR[s],tradeable:!CTL.untradeable[s]};return o}
  async summary(){this.chk('summary');let u=0,m=0;for(const t of Object.values(this.trades))if(t.state==='OPEN'){u+=this.upl(t);m+=this.margin(t)}return {hedging:CTL.hedging!==false,balance:this.balance,currency:'AUD',nav:this.balance+u,unrealized:u,marginAvailable:this.balance+u-m,marginUsed:m,lastTxn:String(this.txn)}}
  upl(t){return this.toAcct(t.sym,(this.exitPx(t)-t.price)*t.units,this.price[t.sym])}
@@ -71,6 +72,7 @@ http.createServer((req,res)=>{let b='';req.on('data',c=>b+=c).on('end',()=>{let 
  if(o.cmd==='force'){if(o.off)delete CTL.force[o.sym];else CTL.force[o.sym]=o}
  if(o.cmd==='fail')CTL.fail[o.method]=o.n;
  if(o.cmd==='halt')CTL.halted[o.sym]=!!o.on;
+ if(o.cmd==='htf'){if(o.dir)CTL.htf[o.sym]=o.dir;else delete CTL.htf[o.sym]}
  if(o.cmd==='hedging')CTL.hedging=!!o.on;
  if(o.cmd==='closeOutside'){const t=B.trades[o.id];if(t&&t.state==='OPEN')B.closeAt(t,B.exitPx(t))}
  if(o.cmd==='untradeable')CTL.untradeable[o.sym]=!!o.on;

@@ -21,6 +21,16 @@ function analyze(bars,opt){opt=opt||{};
  const m20=sma(s.c,20),sd=stdev(s.c,20,m20),bbw=m20.map((m,i)=>4*sd[i]/m);
  const H1=resample(bars,60),h1=series(H1.bars),h1e20=ema(h1.c,20),h1e50=ema(h1.c,50),h1e200=ema(h1.c,200),h1m=macd(h1.c);
  const H4=resample(bars,240),h4=series(H4.bars),h4e20=ema(h4.c,20),h4e50=ema(h4.c,50);
+ // ---- Daily and weekly trend (from OANDA's daily and weekly candles, when given) ----
+ // daily: price vs its 50-day average + 50-day vs 200-day average (-2..+2); weekly: price vs 20-week + 10-week vs 30-week average
+ function htfScores(hb,f,sl,len){const out=[];if(!hb||hb.length<f+2)return out;const c=hb.map(x=>x.c),F=sma(c,f),S=sma(c,Math.min(sl,c.length-1));
+  for(let q=0;q<hb.length;q++){let v=0;if(!bad(F[q]))v+=c[q]>F[q]?1:-1;if(!bad(S[q])&&!bad(F[q]))v+=F[q]>S[q]?1:-1;out.push({t:hb[q].t+len,v})}return out} // t = when that candle finished
+ const HD=(opt.htf&&opt.htf.d)||[],HW=(opt.htf&&opt.htf.w)||[],dS0=htfScores(HD,50,200,864e5),wS0=htfScores(HW,20,30,7*864e5);
+ if(HW.length>=31){const c=HW.map(x=>x.c),M=sma(c,20),F=sma(c,10),S=sma(c,30);for(let q=0;q<wS0.length;q++){let v=bad(M[q])?0:c[q]>M[q]?1:-1;if(!bad(F[q])&&!bad(S[q]))v+=F[q]>S[q]?1:-1;wS0[q].v=v}}
+ const mapHtf=arr=>{const o=new Array(n).fill(0);let q=-1;for(let i=0;i<n;i++){while(q+1<arr.length&&arr[q+1].t<=bars[i].t)q++;o[i]=q>=0?arr[q].v:0}return o};
+ const dS=mapHtf(dS0),wS=mapHtf(wS0);
+ const htfOpp=(i,dir)=>dS[i]*dir<=-2&&wS[i]*dir<=-1;          // against both the daily and the weekly trend
+ const htfOK=(i,dir)=>dS[i]*dir>=-1&&!htfOpp(i,dir);           // daily trend flat, turning or with the trade
  function scoreAt(i){
   const j=H1.map[i]-1,k=H4.map[i]-1;
   if(i<60||j<0||k<0||[e20[i],e50[i],R[i],MH[i],MH[i-1],A[i],D[i],h1e50[j],h1e200[j],h1m[j],h4e20[k],h4e50[k]].some(bad))return null;
@@ -43,8 +53,8 @@ function analyze(bars,opt){opt=opt||{};
   add('Breakout',bo,10,bo>0?'Broke above the 20-bar high':bo<0?'Broke below the 20-bar low':'Still inside the recent range');
   // when short-term momentum has clearly turned against the bigger trend (15-min trend, 15-min and 1-hour momentum all the other way),
   // the 4-hour and 1-hour trends count for a quarter, so a turn can be traded before the slower trends catch up
-  const big=Math.sign(f[0].pts+f[1].pts),turned=big!==0&&[f[2].pts,f[3].pts,f[4].pts].every(p=>Math.sign(p)===-big);let maxPts=90;
-  if(turned){for(const x of [f[0],f[1]]){x.pts*=.25;maxPts-=x.max*.75;x.why+=' (counts less: short-term momentum has turned)'}}
+  const big=Math.sign(f[0].pts+f[1].pts),turned=big!==0&&[f[2].pts,f[3].pts,f[4].pts].every(p=>Math.sign(p)===-big)&&Math.sign(bo)===-big&&htfOK(i,-big);let maxPts=90;
+  if(turned){for(const x of [f[0],f[1]]){x.pts*=.25;maxPts-=x.max*.75;x.why+=' (counts less: short-term momentum has turned and broken the recent range)'}}
   let sc=f.reduce((a,x)=>a+x.pts,0)/maxPts*100,mult=1;const notes=[];if(turned)notes.push(`Short-term momentum has turned ${big>0?'down':'up'} against the bigger trend`);
   const ad=D[i];
   if(ad<18){mult*=.6;notes.push(`Choppy market (ADX ${ad.toFixed(0)}): signals are less reliable`)}else if(ad>25){mult*=1.1;notes.push(`Strong trend in place (ADX ${ad.toFixed(0)})`)}
@@ -57,10 +67,10 @@ function analyze(bars,opt){opt=opt||{};
   let above=0,cnt=0;for(let q=Math.max(20,i-100);q<i;q++){if(!isNaN(bbw[q])){cnt++;if(bbw[q]>bbw[i])above++}}
   if(cnt>50&&above/cnt>.85)notes.push('Bollinger squeeze: volatility is unusually low, a sharp move may be building');
   sc=Math.max(-100,Math.min(100,sc*mult));
-  return {score:sc,factors:f,notes,adx:ad,rsi:r,atr:A[i],stretch:st,res,sup,e20:e20[i]};
+  return {score:sc,factors:f,notes,adx:ad,rsi:r,atr:A[i],stretch:st,res,sup,e20:e20[i],turned,dT:dS[i],wT:wS[i]};
  }
  const scores=new Array(n);for(let i=0;i<n;i++)scores[i]=scoreAt(i);
- const bt=backtest(s,scores,bars,opt);
+ const bt=backtest(s,scores,bars,{...opt,block:htfOpp}); // trades against both the daily and weekly trend are not taken
  // ---- Rebound strategy: bounces inside a sideways range (used only when there is no trend signal) ----
  function rebAt(i){
   const j=H1.map[i]-1,tr=scores[i];
@@ -80,7 +90,7 @@ function analyze(bars,opt){opt=opt||{};
   return {score:dir*Math.min(100,sc),atr:A[i],why,warn,mid:m20[i]};
  }
  const rscores=new Array(n);for(let i=0;i<n;i++)rscores[i]=rebAt(i);
- const rbt=backtest(s,rscores,bars,{...opt,stopATR:1.2,tp1R:1,tp2R:2,maxBars:48});
+ const rbt=backtest(s,rscores,bars,{...opt,stopATR:1.2,tp1R:1,tp2R:2,maxBars:48,block:htfOpp});
  const reb={last:rscores[n-1],scores:rscores,bt:rbt};
  // ---- Overbought / oversold: a move that has already gone a long way can turn at any time ----
  const h1R=rsi(h1.c),h1m20=sma(h1.c,20),h1sd=stdev(h1.c,20,h1m20);
@@ -116,24 +126,29 @@ function analyze(bars,opt){opt=opt||{};
   const tr=scores[i];
   if(tr&&(hiS?tr.res&&ext>=tr.res-.3*A[i]:tr.sup&&ext<=tr.sup+.3*A[i])){sc+=10;why.push(`It turned at the 2-day ${hiS?'high':'low'}`)}
   if(tr&&tr.factors&&tr.factors[0].pts*dir<0){sc-=10;warn.push(`The bigger 4-hour trend still points ${hiS?'up':'down'}, so the swing may be short`)}
+  if(!htfOK(i,dir))return null; // never against the daily trend (and never against daily + weekly together)
+  if(dS[i]*dir>0)why.push('The daily trend is with this turn');
   return {score:dir*Math.min(100,sc),atr:A[i],why,warn};
  }
  const revs=new Array(n);for(let i=0;i<n;i++)revs[i]=revAt(i);
  const rev={last:revs[n-1]};
  // ---- Profit-only history: replay the strategy's rules over past signals ----
- const po=opt.po?profitSim({s,bars,scores,rscores,obos,revs},opt):null;
- return {n,s,bars,e20,e50,H1,H4,h1e20,h1e50,h4e20,h4e50,last:scores[n-1],scores,bt,reb,obos:obos[n-1],rev,po};
+ const po=opt.po?profitSim({s,bars,scores,rscores,obos,revs,htfOpp},opt):null;
+ // ---- How wild is today? the last 24 hours' range vs the average daily range of the last 20 days ----
+ let vol=null;{const dd=HD.slice(-20);if(dd.length>=10&&n>=96){let hi=-Infinity,lo=Infinity;for(let q=n-96;q<n;q++){hi=Math.max(hi,s.h[q]);lo=Math.min(lo,s.l[q])}const avg=dd.reduce((a,x)=>a+(x.h-x.l),0)/dd.length;vol={range:hi-lo,avg,ratio:avg?(hi-lo)/avg:null}}}
+ return {n,s,bars,e20,e50,H1,H4,h1e20,h1e50,h4e20,h4e50,last:scores[n-1],scores,bt,reb,obos:obos[n-1],rev,po,vol,htf:{d:dS[n-1],w:wS[n-1],have:HD.length>0}};
 }
 // Profit-only replay. A signal = a fresh trend signal (or rebound, if on) that is not overbought/oversold in its direction.
 // One position at a time per market. Exits: disaster stop, trailing profit lock, or in profit at a profit-close time.
 // Trades still losing after `horizon` bars (or at the end of the data) are counted at their open loss.
 function profitSim(a,opt){
- const P=opt.po,{s,bars,scores,rscores,obos,revs}=a,n=s.c.length,spread=opt.spread||0,minR=opt.minRank||2,H=P.horizon||480,lev=P.lev,trades=[];
+ const P=opt.po,{s,bars,scores,rscores,obos,revs,htfOpp}=a,n=s.c.length,spread=opt.spread||0,minR=opt.minRank||2,H=P.maxDays?P.maxDays*96:(P.horizon||480),lev=P.lev,trades=[];
  const sig=i=>{const t=scores[i],p=scores[i-1],rk=t?RANK[grade(t.score)]:0,dir=t?Math.sign(t.score):0;
   let d=rk>=minR&&dir&&(!p||RANK[grade(p.score)]<minR||Math.sign(p.score)!==dir)?dir:0,kind='trend';
   if(d>0&&obos[i].ob||d<0&&obos[i].os)d=0;
+  if(d&&htfOpp&&htfOpp(i,d))d=0;
   if(!d&&P.reversal&&revs[i]&&!revs[i-1]){d=Math.sign(revs[i].score);kind='reversal'}
-  if(!d&&P.rebound&&rscores[i]&&!rscores[i-1]){d=Math.sign(rscores[i].score);kind='rebound'}
+  if(!d&&P.rebound&&rscores[i]&&!rscores[i-1]&&!(htfOpp&&htfOpp(i,Math.sign(rscores[i].score)))){d=Math.sign(rscores[i].score);kind='rebound'}
   return d?{d,kind}:null};
  for(let i=60;i<n-1;i++){
   const sg=sig(i);if(!sg)continue;const dir=sg.d;
@@ -147,8 +162,9 @@ function profitSim(a,opt){
    if(peak>=P.lock){const w=Math.max(P.lock,Math.floor((peak-P.trail)*2)/2);if(lock==null||w>lock)lock=w}
    const k=P.cutIn(bars[b].t,bars[b].t+9e5);let cut=!!k;if(k==='midnight')crossedMid=true;
    if(cut){const cp=pct(s.c[b]);if(cp>0){r=cp;how='closetime';break}}
+   if(P.weekendClose&&b+1<n&&bars[b+1].t-bars[b].t>864e5){const cp=pct(s.c[b]);if(cp<0){r=cp;how='weekend';break}} // losing trades are closed before the weekend
   }
-  if(r==null){b=Math.min(b,n-1);r=pct(s.c[b]);how=b>=n-1?'open':'timeout'}
+  if(r==null){b=Math.min(b,n-1);r=pct(s.c[b]);how=b>=n-1?'open':'timeout'} // timeout = closed at the time limit
   r-=(bars[b].t-bars[i].t)/864e5*lev*(P.finDay??.012); // overnight financing: about 0.012% of the full position value per day, as % of the money committed
   trades.push({t:bars[i].t,dir,kind:sg.kind,r,how,hours:(bars[b].t-bars[i].t)/36e5,mae,overnight:crossedMid,hour:Math.floor(P.tzMin(bars[i].t)/60)});
   if(how==='open')break;i=b;
@@ -163,7 +179,9 @@ function profitSim(a,opt){
  // the last 2 weeks on their own: a check that what worked earlier still works now
  const t14=bars[n-1].t-14*864e5,rc=trades.filter(t=>t.t>=t14),rtr=rc.filter(t=>t.kind!=='reversal'),recent={buy:sum(rtr.filter(t=>t.dir>0)),sell:sum(rtr.filter(t=>t.dir<0)),byKind:{}};
  for(const k of ['trend','reversal','rebound'])recent.byKind[k]=sum(rc.filter(t=>t.kind===k));
- return {...sum(trades),buy:sum(tr.filter(t=>t.dir>0)),sell:sum(tr.filter(t=>t.dir<0)),byHour,byKind,recent,days:(bars[n-1].t-bars[0].t)/864e5};
+ const ec=trades.filter(t=>t.t<t14),etr=ec.filter(t=>t.kind!=='reversal'),early={buy:sum(etr.filter(t=>t.dir>0)),sell:sum(etr.filter(t=>t.dir<0)),byKind:{}}; /* held-back check: the weeks before the last two must work on their own too */
+ for(const k of ['trend','reversal','rebound'])early.byKind[k]=sum(ec.filter(t=>t.kind===k));
+ return {...sum(trades),early,buy:sum(tr.filter(t=>t.dir>0)),sell:sum(tr.filter(t=>t.dir<0)),byHour,byKind,recent,days:(bars[n-1].t-bars[0].t)/864e5};
 }
 
 // a stop must be at least this many broker spreads away, so the buy/sell gap can't eat most of the risk
@@ -176,6 +194,7 @@ function backtest(s,scores,bars,opt){
   const rk=RANK[grade(sc.score)],dir=Math.sign(sc.score);
   const fresh=rk>=minR&&dir!==0&&(!prev||RANK[grade(prev.score)]<minR||Math.sign(prev.score)!==dir);
   prev=sc;if(!fresh)continue;
+  if(opt.block&&opt.block(i,dir))continue;
   const entry=s.o[i+1]+dir*spread/2,risk=Math.max(stopATR*sc.atr,MIN_STOP_SPREADS*spread);if(!(risk>0))continue;
   let sl=entry-dir*risk,half=false,R=null,b;const tp1=entry+dir*t1*risk,tp2=entry+dir*t2*risk;
   const hit=(lvl,b)=>dir>0?s.h[b]>=lvl:s.l[b]<=lvl,stop=(lvl,b)=>dir>0?s.l[b]<=lvl:s.h[b]>=lvl;

@@ -25,14 +25,14 @@ const KNOWN={
 const MODES={
  low:{label:'Low risk',risk:.5,dayLimit:1.5,maxOpen:1,alertRank:3,rebound:false,maxMarginPct:10,lossPause:2,maxPerDay:3},
  medium:{label:'Medium risk',risk:1,dayLimit:3,maxOpen:2,alertRank:2,rebound:false,maxMarginPct:20,lossPause:2,maxPerDay:4},
- high:{label:'High risk',risk:2,dayLimit:5,maxOpen:3,alertRank:2,rebound:true,maxMarginPct:30,lossPause:3,maxPerDay:6}};
+ high:{label:'High risk',risk:1,dayLimit:5,maxOpen:3,alertRank:2,rebound:true,maxMarginPct:30,lossPause:3,maxPerDay:6}};
 const MODE_KEYS=['risk','dayLimit','maxOpen','alertRank','rebound','maxMarginPct','lossPause','maxPerDay'];
 // Profit-only strategy (practice only): no normal stop loss; take profit at +tp% of the money committed, lock +lock% once reached,
 // close winners at midnight, a far-away disaster stop per trade and a safety net on all of them together
 // close times: local midnight, and 5 minutes before the New York 5 pm rollover (the markets' daily break), whatever the season
-const PO_DEFAULT={minWin:65,horizon:480,margin:10,lock:10,trail:5,slots:4,net:10,disaster:50,closeTimes:['00:00','rollover'],finDay:.012};
+const PO_DEFAULT={minWin:65,horizon:480,maxDays:3,weekendClose:true,margin:10,lock:10,trail:5,slots:4,net:10,disaster:25,closeTimes:['00:00','rollover'],finDay:.012};
 // the profit lock is editable (1–50%); the trailing gap always follows it at half the lock
-const poOf=s=>{const P={...PO_DEFAULT,...(s.po||{})};if(!Array.isArray(P.closeTimes)||P.closeTimes.includes('08:25'))P.closeTimes=PO_DEFAULT.closeTimes;P.lock=Math.min(50,Math.max(1,+P.lock||10));P.trail=P.lock/2;return P};
+const poOf=s=>{const P={...PO_DEFAULT,...(s.po||{})};if(!Array.isArray(P.closeTimes)||P.closeTimes.includes('08:25'))P.closeTimes=PO_DEFAULT.closeTimes;if(P.disaster>25)P.disaster=25;P.maxDays=PO_DEFAULT.maxDays;P.weekendClose=true; /* risk review: closer disaster stop, 3-day limit and weekend rule for losing trades */P.lock=Math.min(50,Math.max(1,+P.lock||10));P.trail=P.lock/2;return P};
 const hmLabel=hm=>{const [h,mi]=hm.split(':').map(Number);return h===0&&mi===0?'midnight':`${h%12||12}:${String(mi).padStart(2,'0')} ${h<12?'am':'pm'}`};
 const poTimes=(P,rollLabel)=>P.closeTimes.map(x=>x==='rollover'?`just before the New York close${rollLabel?` (${rollLabel} now)`:''}`:hmLabel(x)).join(' and ');
 // wall-clock time in a time zone -> exact moment (ms)
@@ -126,6 +126,12 @@ function EIOCore(env){
  const openLoss=()=>Math.min(0,groups().reduce((a,g)=>a+(g.live||[]).reduce((b,t)=>b+(t.upl||0),0),0));
  const manualToday=()=>(st.manual||[]).filter(x=>x.day===st.dayKey).reduce((a,x)=>a+x.pl,0);
  const isPO=()=>S().strategy==='profit';
+ // trades that are really the same bet: currency pairs on the same side of the US dollar, metals, oil
+ function betKey(sym,dir){const k=kindOf(sym),[a,b]=sym.split('_');if(k==='fx'||(KNOWN[sym]&&KNOWN[sym].fx)){const usdLong=a==='USD'?dir>0:b==='USD'?dir<0:null;return usdLong==null?null:usdLong?'USD up':'USD down'}
+  if(/^X(AU|AG|PT|PD)_/.test(sym))return 'metal';if(/^(WTICO|BCO)_/.test(sym))return 'oil';return null}
+ const BET_MAX={'USD up':2,'USD down':2,metal:1,oil:1},BET_NAME={'USD up':'betting on a stronger US dollar','USD down':'betting on a weaker US dollar',metal:'in gold or silver',oil:'in oil'};
+ const sameBet=(sym,dir)=>{const k=betKey(sym,dir);if(!k)return null;const n=groups().filter(g=>g.sym!==sym&&betKey(g.sym,g.dir)===k).length;return n>=BET_MAX[k]?{k,n}:null};
+ const monthKey=()=>(st.dayKey||'').slice(0,7);
  const dayRoom=()=>st.account?st.account.balance*(isPO()?poOf(S()).net:S().dayLimit)/100+todayPL()+openLoss():0;
  const locked=()=>!!st.account&&dayRoom()<=0;
 
@@ -165,8 +171,14 @@ function EIOCore(env){
   const RV=d.a.rev&&d.a.rev.last,OB=d.a.obos||{};
   if(isPO()&&S().reversal!==false&&RV&&(!RANK[grade(sc)]||strat==='rebound'||(sc>0?OB.ob:OB.os))){strat='reversal';sc=RV.score;why.length=0;warn.length=0;why.push(...RV.why);warn.push(...RV.warn)}
   const g=grade(sc),dir=Math.sign(sc);
+  const HT=d.a.htf,VR=d.a.vol&&d.a.vol.ratio,SK=(isPO()?'Profit-only ':'')+strat,SP=st.stratPaused&&st.stratPaused[SK],SB=RANK[g]?sameBet(sym,dir):null,MH=st.monthHalf===monthKey(),turned=strat==='trend'&&L.turned;
+  if(HT&&HT.have&&dir){if(HT.d*dir>=2)why.push(`The daily trend is ${dir>0?'up':'down'} too${HT.w*dir>=1?', and so is the weekly':''}`);else if(HT.d*dir<=-1)warn.push(`The daily trend points ${dir>0?'down':'up'}`);if(HT.w*dir<=-1&&HT.d*dir>-2)warn.push(`The weekly trend points ${dir>0?'down':'up'}`)}
+  const sizeNotes=[]; // shown with the warnings, but they only change the size, not the confidence
+  if(turned)sizeNotes.push('An early turn against the bigger trend: half size');
+  if(VR>=2.5&&VR<4)sizeNotes.push(`An unusually wild day (${VR.toFixed(1)} times the normal range): half size`);
+  if(MH)sizeNotes.push('This month is down more than 6%: half size until next month');
   const hist=btU.n>=15;let cr=0,bench=false;
-  const POon=isPO(),PH=POon&&d.a.po,PHd=PH?(strat==='reversal'?PH.byKind&&PH.byKind.reversal:dir>0?PH.buy:PH.sell):null,PHx=strat==='reversal'?PHd:PHd&&PHd.n>=8?PHd:PH&&PH.byKind?PH.byKind[strat]:PH,hb=Math.floor(zParts(S().tz).m/180),PHh=PH&&PH.byHour?PH.byHour[hb]:null,RC=PH&&PH.recent,PHr=RC?(strat==='reversal'?RC.byKind.reversal:(dir>0?RC.buy:RC.sell).n>=4?(dir>0?RC.buy:RC.sell):RC.byKind[strat]):null;
+  const POon=isPO(),PH=POon&&d.a.po,PHd=PH?(strat==='reversal'?PH.byKind&&PH.byKind.reversal:dir>0?PH.buy:PH.sell):null,PHx=strat==='reversal'?PHd:PHd&&PHd.n>=8?PHd:PH&&PH.byKind?PH.byKind[strat]:PH,hb=Math.floor(zParts(S().tz).m/180),PHh=PH&&PH.byHour?PH.byHour[hb]:null,EC=PH&&PH.early,PHe=EC?(strat==='reversal'?EC.byKind.reversal:(dir>0?EC.buy:EC.sell).n>=8?(dir>0?EC.buy:EC.sell):EC.byKind[strat]):null,RC=PH&&PH.recent,PHr=RC?(strat==='reversal'?RC.byKind.reversal:(dir>0?RC.buy:RC.sell).n>=4?(dir>0?RC.buy:RC.sell):RC.byKind[strat]):null;
   if(RANK[g]){cr=RANK[g];if(POon){if(PHx&&PHx.n>=10&&PHx.win>=.8&&PHx.avg>0)cr++}else if(hist&&btU.avgR>=.3)cr++;if(newsC)cr--;if(warn.length>=2)cr--;if(!POon&&hist&&btU.avgR<0){bench=true;cr=0}}
   cr=Math.max(0,Math.min(3,cr));const PO=isPO()?poOf(S()):null,poOpen=groups().filter(x=>x.mode==='profit').length,poPermits=st.po?st.po.permits:(PO?PO.slots:0);const conf=['','Low','Medium','High'][cr],nOpen=groups().length,mine=groups().find(x=>x.sym===sym);
   let A;
@@ -175,10 +187,14 @@ function EIOCore(env){
   else if(locked())A=['Stop for today',isPO()?`Losses today (including open trades) have reached the Profit-only safety net of ${poOf(S()).net}% of your balance.`:'You have reached your daily loss limit. Stopping now protects your account.','mute'];
   else if(mine)A=[`You're in a ${mine.dir>0?'BUY':'SELL'} trade`,'The app is managing it for you. See "Your open trades".','mute'];
   else if(st.account&&st.account.hedging===false&&(st.others||[]).some(t=>t.sym===sym&&Math.sign(t.units)===-dir)){const o=st.others.find(t=>t.sym===sym&&Math.sign(t.units)===-dir);A=[`Your own ${o.units>0?'BUY':'SELL'} trade is in the way`,'Your OANDA account doesn\'t allow opposite trades on the same market (hedging is off), so a '+(dir>0?'BUY':'SELL')+' here would close your own trade instead. The app won\'t open another trade on this market, in either direction, until that one is closed.','mute']}
+  else if(RANK[g]&&HT&&HT.have&&HT.d*dir<=-2&&HT.w*dir<=-1)A=[`Wait: against the daily and weekly trend`,`Both the daily and the weekly trend point ${dir>0?'down':'up'}, so a ${dir>0?'buy':'sell'} here is fighting the bigger picture. The app doesn't take these.`,'mute'];
+  else if(RANK[g]&&SP)A=[`${SK[0].toUpperCase()+SK.slice(1)} trades are paused`,`They lost money over their last ${SP.n} trades (${SP.avgR.toFixed(2)}R on average), so the app has stopped using them until results improve.`,'mute'];
+  else if(SB)A=[`A similar trade is already open`,`You already have ${SB.n} trade${SB.n>1?'s':''} ${BET_NAME[SB.k]}. More of the same would be one bigger bet, so the app waits.`,'mute'];
+  else if(RANK[g]&&VR>=4)A=[`Wait: an unusually wild market`,`${m.name} has moved ${VR.toFixed(1)} times its normal daily range in the last 24 hours. The app sits out days like this.`,'mute'];
   else if(POon&&st.po&&st.po.rest&&st.po.rest[sym]>now())A=[`Resting ${m.name}`,`It hit the disaster stop, so the app leaves it alone until ${tloc(st.po.rest[sym])} instead of jumping straight back in.`,'mute'];
   else if(POon&&RANK[g]&&(dir>0?d.a.obos&&d.a.obos.ob:d.a.obos&&d.a.obos.os))A=[`Wait: ${m.name} looks ${dir>0?'overbought':'oversold'}`,`${(dir>0?d.a.obos.ob:d.a.obos.os).join(', ')}. It has already ${dir>0?'risen':'fallen'} a long way, so ${dir>0?'buying':'selling'} now risks it turning straight back. The app waits for it to settle.`,'mute'];
-  else if(POon&&RANK[g]&&strat==='reversal'&&(!PHx||PHx.n<(sym==='XAU_USD'?4:6)))A=[`Possible turn on ${m.name}, not proven yet`,`${m.name} looks ready to swing back after an ${dir<0?'overbought':'oversold'} move, but the replay found only ${PHx?PHx.n:0} past reversal trades on this market. Not enough to trust it yet.`,'mute'];
-  else if(POon&&RANK[g]&&PHx&&PHx.n>=(strat==='reversal'?(sym==='XAU_USD'?4:6):10)&&(PHx.win<poOf(S()).minWin/100||PHx.avg<=0))A=[`Skip ${m.name} for Profit-only`,`Replaying the last ${Math.round(PH.days/7)} weeks: ${PHx.wins} of ${PHx.n} similar ${strat==='reversal'?'reversal trades':PHx===PHd?(dir>0?'buys':'sells'):'trades'} ended in profit, average ${PHx.avg>=0?'+':''}${PHx.avg.toFixed(1)}% of the money committed${PHx.disasters?`, ${PHx.disasters} hit the disaster stop`:''}. Not good enough.`,'mute'];
+  else if(POon&&RANK[g]&&strat==='reversal'&&(!PHx||PHx.n<(sym==='XAU_USD'?8:6)))A=[`Possible turn on ${m.name}, not proven yet`,`${m.name} looks ready to swing back after an ${dir<0?'overbought':'oversold'} move, but the replay found only ${PHx?PHx.n:0} past reversal trades on this market. Not enough to trust it yet.`,'mute'];
+  else if(POon&&RANK[g]&&PHx&&PHx.n>=(strat==='reversal'?(sym==='XAU_USD'?8:6):10)&&(PHx.win<poOf(S()).minWin/100||PHx.avg<=0||(PHe&&PHe.n>=(strat==='reversal'?6:10)&&(PHe.win<poOf(S()).minWin/100||PHe.avg<=0))))A=[`Skip ${m.name} for Profit-only`,`Replaying the last ${Math.round(PH.days/7)} weeks: ${PHx.wins} of ${PHx.n} similar ${strat==='reversal'?'reversal trades':PHx===PHd?(dir>0?'buys':'sells'):'trades'} ended in profit, average ${PHx.avg>=0?'+':''}${PHx.avg.toFixed(1)}% of the money committed${PHx.disasters?`, ${PHx.disasters} hit the disaster stop`:''}. Not good enough.`,'mute'];
   else if(POon&&RANK[g]&&PHr&&PHr.n>=4&&PHr.avg<0)A=[`Skip ${m.name} for now`,`It worked over the whole replay, but the last 2 weeks turned negative: ${PHr.wins} of ${PHr.n} similar trades ended in profit, average ${PHr.avg.toFixed(1)}% of the money committed. The app waits until it recovers.`,'mute'];
   else if(POon&&RANK[g]&&PHh&&PHh.n>=8&&(PHh.avg<0||PHh.win<.55))A=[`Wait: a weak time of day for ${m.name}`,`Profit-only trades opened between ${hmLabel(String(hb*3).padStart(2,'0')+':00')} and ${hmLabel(String((hb*3+3)%24).padStart(2,'0')+':00')} (your time): ${PHh.wins} of ${PHh.n} ended in profit, average ${PHh.avg>=0?'+':''}${PHh.avg.toFixed(1)}%. The app waits for a better time.`,'warn'];
   else if(bench)A=['Skip this market for now',`The ${strat==='rebound'?'rebound method':'method'} has been losing money on ${m.name} lately, so the app is leaving it alone until that changes.`,'mute'];
@@ -191,18 +207,20 @@ function EIOCore(env){
   else if(PO&&poPermits<=0)A=[`Good ${dir>0?'buy':'sell'}: waiting for a profit first`,`In Profit-only mode a new position only opens after another closes in profit, or after the profit-close times (${poTimes(PO,rollLabel())}).`,'warn'];
   else if(!PO&&nOpen>=S().maxOpen)A=[`Good ${dir>0?'buy':'sell'}, but you already have ${nOpen} trades open`,'The app keeps your total risk small by limiting open trades.','warn'];
   else A=[`${dir>0?'BUY':'SELL'} now${PO?(strat==='reversal'?' (profit-only, reversal)':' (profit-only)'):strat==='rebound'?' (rebound)':''}`,`${conf} confidence${strat==='rebound'?' · a bounce inside a sideways range':''}`,dir>0?'up':'down'];
-  const p={sym,score:sc,grade:g,dir:RANK[g]?dir:0,action:A[0],sub:A[1],cls:A[2],conf,cr,bench,why,warn,flags,price,go:A[2]==='up'||A[2]==='down',ts:now(),strategy:strat};
+  const p={sym,score:sc,grade:g,dir:RANK[g]?dir:0,action:A[0],sub:A[1],cls:A[2],conf,cr,bench,why,warn,flags,price,go:A[2]==='up'||A[2]==='down',ts:now(),strategy:strat};if(p.dir)warn.push(...sizeNotes);
   if(hist)p.track=`When the app gave ${strat==='rebound'?'rebound ':''}signals on ${m.name} over the last ${Math.round(btU.days)} days, about ${Math.round(btU.winRate*10)} in 10 made money, and overall they ${btU.avgR>=0?'made':'lost'} money (${btU.avgR>=0?'+':''}${btU.avgR.toFixed(2)}R per trade).`;
   const R=PO?null:st.reduce;if(p.dir&&R)warn.push(R.size<1?'Profit target reached: aiming for smaller profits with half-size trades':'Profit target reached: aiming for smaller, quicker profits');
   if(p.dir&&PO){const acct=st.account,usdPer=st.fxUSD,q=quoteToUSD(sym,price),lev=leverage(sym),mv=pct=>price*pct/100/lev; // a move of pct% of the committed money
    Object.assign(p,{mode:'profit',entry:price,sl:price-dir*mv(PO.disaster),tp1:null,tp2:null,lockAt:price+dir*mv(PO.lock),risk:mv(PO.disaster),po:PO,poHist:PH&&PHx?{x:PHx,h:PHh,days:PH.days,side:strat==='reversal'?'reversal trades':PHx===PHd?(dir>0?'buys':'sells'):'trades'}:null});
-   if(acct&&usdPer&&q){const marginPerUnit=price*q/usdPer/lev,u=Math.floor(acct.balance*PO.margin/100/marginPerUnit);p.units=u;p.half=0;p.margin=u*marginPerUnit;p.riskAmt=p.margin*PO.disaster/100}
+   const sm=(turned?.5:1)*(VR>=2.5?.5:1)*(MH?.5:1);if(sm<1)p.sizeMult=sm;
+   if(acct&&usdPer&&q){const marginPerUnit=price*q/usdPer/lev,u=Math.floor(acct.balance*PO.margin*sm/100/marginPerUnit);p.units=u;p.half=0;p.margin=u*marginPerUnit;p.riskAmt=p.margin*PO.disaster/100}
    if(p.go&&!(p.units>=1)){p.go=false;p.action='Too small to trade';p.sub=`${PO.margin}% of your balance is not enough for 1 unit of ${m.name}.`;p.cls='mute'}}
   else if(p.dir){const spr=d.spread||0,atrRisk=stopATR*L.atr,risk=Math.max(atrRisk,10*spr),tf=R?R.tp:1;if(risk>atrRisk)p.stopWidened=1;Object.assign(p,{entry:price,risk,sl:price-dir*risk,tp1:price+dir*t1*risk*tf,tp2:price+dir*t2*risk*tf,reduced:R||null});
    const acct=st.account;p.riskAmt=acct?acct.balance*S().risk/100:null;const usdPer=st.fxUSD;const q=quoteToUSD(sym,price);
    if(p.riskAmt&&S().smartSize&&p.go){ // size by setup quality only, never by distance from a target
     const good=hist&&btU.avgR>=.3,m=cr>=3&&good?1.25:cr>=3?1:cr>=2?.75:.5;p.sizeMult=m;p.riskAmt=Math.min(p.riskAmt*m,acct.balance*.05)}
    if(p.riskAmt&&!S().smartSize&&p.go&&cr<2){p.sizeMult=.5;p.riskAmt*=.5} // low confidence: half size
+   {const sm=(turned?.5:1)*(VR>=2.5?.5:1)*(MH?.5:1);if(p.riskAmt&&sm<1){p.riskAmt*=sm;p.sizeMult=(p.sizeMult||1)*sm}} // early turn, wild day, or a bad month: smaller trades
    if(p.riskAmt&&p.go){const room=dayRoom();if(p.riskAmt>room){p.riskAmt=Math.max(0,room);p.roomCapped=1}}
    if(p.riskAmt&&usdPer&&q){if(R&&R.size<1)p.riskAmt*=R.size;let u=Math.floor(p.riskAmt*usdPer/((risk+spr)*q)); // size on stop distance plus the buy/sell gap, so the stated loss is the real loss
     // keep the money committed (margin) under the chosen % of the balance
@@ -237,7 +255,7 @@ function EIOCore(env){
   if(p.dir<0)lines.push('<span class="mute">A SELL (also called "short") makes money if the price falls.</span>');
   return lines}
 
- return {rollLabel,reopenAfterBreak,leverage,symOpen,kindOf,nextOpen,isWeekendClose,openLabel,KNOWN,DEFAULT_SETTINGS,meta,quoteToUSD,fp,money,tloc,etParts,marketOpen,calendarRisk,sessions,sessionOf,hKey,hLab,WD,etWd,patterns,sigH,activity,hourNow,aiTime,usdStrength,groups,todayPL,openLoss,dayRoom,locked,decide,tapText,grade,RANK}
+ return {betKey,sameBet,rollLabel,reopenAfterBreak,leverage,symOpen,kindOf,nextOpen,isWeekendClose,openLabel,KNOWN,DEFAULT_SETTINGS,meta,quoteToUSD,fp,money,tloc,etParts,marketOpen,calendarRisk,sessions,sessionOf,hKey,hLab,WD,etWd,patterns,sigH,activity,hourNow,aiTime,usdStrength,groups,todayPL,openLoss,dayRoom,locked,decide,tapText,grade,RANK}
 }
 EIOCore.KNOWN=KNOWN;EIOCore.MODES=MODES;EIOCore.MODE_KEYS=MODE_KEYS;EIOCore.modeOf=modeOf;EIOCore.PO_DEFAULT=PO_DEFAULT;EIOCore.poOf=poOf;EIOCore.poTimes=poTimes;EIOCore.wallToUTC=wallToUTC;EIOCore.poCutsOn=poCutsOn;EIOCore.DEFAULT_SETTINGS=DEFAULT_SETTINGS;
 if(typeof module!=='undefined')module.exports=EIOCore;else root.EIOCore=EIOCore;
