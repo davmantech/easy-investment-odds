@@ -62,7 +62,7 @@ async function notify(title, body, opt = {}) {
   st.alerts.unshift({ t: Date.now(), title, body, sym: opt.sym || null, kind: opt.kind || 'info', dir: opt.dir || 0 });
   st.alerts = st.alerts.slice(0, 100); save(); log('ALERT', title, '|', body);
   if (!webpush || opt.silent) return;
-  const payload = JSON.stringify({ title: (MOCK ? '[SIMULATED] ' : '') + title, body, tag: (opt.sym || '') + (opt.kind || ''), url: opt.url || (opt.sym ? '/#' + opt.sym : '/') });
+  const payload = JSON.stringify({ title: (MOCK ? '[SIMULATED] ' : '') + title, body, tag: (opt.sym || '') + (opt.kind || ''), url: opt.url || (opt.kind === 'closed' ? '/?p=results' : opt.sym ? '/?p=markets#' + opt.sym : '/?p=alerts') });
   for (const s of [...st.subs]) {
     try { await webpush.sendNotification(s, payload, { TTL: 3600 }); }
     catch (e) { if (e.statusCode === 404 || e.statusCode === 410) { st.subs = st.subs.filter(x => x.endpoint !== s.endpoint); save(); } else log('push failed', e.statusCode || e.message); }
@@ -590,7 +590,7 @@ function stateJSON() {
   const po = { on: settings.strategy === 'profit', ...P, open: pol.length, permits: st.po ? st.po.permits : P.slots, pausedUntil: st.po && st.po.pausedUntil > Date.now() ? st.po.pausedUntil : 0, hold: !!(st.po && st.po.hold), rollLabel: core.rollLabel(), openPL: pol.reduce((a, g) => a + poUpl(g), 0) };
   return { po, month: st.month ? { pct: st.month.pct || 0, half: !!st.month.half, stopped: !!st.month.stopped } : null, stratStats: st.stratStats || {}, stratPaused: st.stratPaused || {}, marketInfo, sweep, plan: targetPlan(), perf: performance(), auto, mock: MOCK, live: LIVE, news: !!process.env.ANTHROPIC_API_KEY, push: !!webpush, settings, account: acct, marketOpen: (MOCK && !process.env.MOCK_CLOSED) || core.marketOpen(), sessions: core.sessions(), lastUpdate: st.lastUpdate,
     others: (st.others || []).map(t => ({ ...t, name: core.meta(t.sym).name, unit: core.meta(t.sym).unit })), brokerOpen: (st.others || []).length + core.groups().reduce((a, g) => a + (g.live ? g.live.length : g.tradeIds.length), 0),
-    markets, groups: core.groups().map(tradeView), history: st.groups.filter(g => g.closed).slice(-20).reverse(), alerts: st.alerts.slice(0, 50), errors: st.errors.slice(0, 5), known: Object.keys(EIOCore.KNOWN).map(k => ({ sym: k, name: EIOCore.KNOWN[k].name })) };
+    markets, groups: core.groups().map(tradeView), history: st.groups.filter(g => g.closed).slice(-100).reverse(), alerts: st.alerts.slice(0, 50), errors: st.errors.slice(0, 5), known: Object.keys(EIOCore.KNOWN).map(k => ({ sym: k, name: EIOCore.KNOWN[k].name })) };
 }
 
 // ---------- http ----------

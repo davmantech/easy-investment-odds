@@ -78,7 +78,7 @@ header{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;justify-cont
  <div class="hstat"><span class="pill" id="envPill"></span><span class="pill"><span class="dot" id="dot"></span><span id="feed"></span></span><span class="pill" id="sess"></span></div>
  <div class="row"><button id="bRefresh">Refresh</button><button id="bPush">Turn on phone alerts</button><button id="bSet" class="pri">Settings</button></div>
 </header>
-<div class="riskbar" id="riskbar"></div>
+<div class="riskbar" id="riskbar" data-pg="home"></div>
 <div class="banner" id="lockBanner" hidden></div>
 <div class="banner" id="errBanner" hidden style="background:var(--warn)"></div>
 <div class="banner" id="offBanner" hidden role="status" style="background:var(--steel);color:var(--ink)"></div>
@@ -103,7 +103,7 @@ header{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;justify-cont
 .tnet{display:flex;align-items:center;gap:12px;margin-top:10px;padding:12px 14px 4px;border-top:1px solid var(--line)}.tnet>span{flex:1}.tnet b{font-family:"Inter Tight",Inter,sans-serif;font-size:17px}.tnet .k{display:block;font-size:12px;color:var(--mute)}.tnet>b.num{font-size:19px;margin-right:22px}
 @media(max-width:700px){.tr{grid-template-columns:1fr 1fr}.tr>:first-child{grid-column:1/-1}.tr>button{grid-column:1/-1}}
 </style>
-<div class="wrap">
+<div class="wrap" data-pg="home">
  <section class="autobar modebar" id="modebar"></section>
  <section class="autobar" id="autobar"></section>
  <section class="hero" id="hero" aria-live="polite"></section>
@@ -154,24 +154,23 @@ table.t{width:100%;border-collapse:collapse}table.t td,table.t th{padding:6px 4p
 .tod span{display:block;font-size:11px;color:var(--mute);text-align:center;height:14px;white-space:nowrap}
 .src a{color:var(--accent);overflow-wrap:anywhere}
 </style>
-<main>
+<main data-pg="markets">
  <section class="watch" id="watch" aria-label="Markets"></section>
  <section class="detail" id="detail" aria-live="polite"></section>
 </main>
 
 <style>
-.lower{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;padding:0 max(3vw,14px) 24px;max-width:1440px;margin:0 auto}
+.lower{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;padding:16px max(3vw,14px) 24px;max-width:1440px;margin:0 auto}
 @media(max-width:900px){.lower{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:520px){.pmonth{display:none}}
-.alist{list-style:none;margin:0;padding:0;max-height:380px;overflow:auto}.alist li{padding:8px 0;border-bottom:1px solid var(--line);font-size:14px}
+.alist{list-style:none;margin:0;padding:0}.alist li{padding:8px 0;border-bottom:1px solid var(--line);font-size:14px}
 footer{padding:16px max(3vw,14px) 40px;max-width:1440px;margin:0 auto;font-size:13px;color:var(--mute)}
 </style>
-<section class="lower">
+<section class="lower" data-pg="alerts">
  <div class="card"><h3>Alerts</h3><ul class="alist" id="alerts"></ul></div>
- <div class="card"><h3>Finished trades</h3><div id="history"></div></div>
 </section>
 <style>
-.perf{max-width:1440px;margin:0 auto;padding:0 max(3vw,14px) 16px}
+.perf{max-width:1440px;margin:0 auto;padding:16px max(3vw,14px);display:grid;gap:16px}
 .ptiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin-top:4px}
 .pt{background:var(--bg);border-radius:12px;padding:14px}.pt .lab{font-size:13px;color:var(--mute)}
 .pt b.big{display:block;font-family:"Inter Tight",Inter,sans-serif;font-size:26px;margin:2px 0}
@@ -182,11 +181,28 @@ footer{padding:16px max(3vw,14px) 40px;max-width:1440px;margin:0 auto;font-size:
 .pdrop>summary::-webkit-details-marker{display:none}
 .pdrop>summary b{font-family:"Inter Tight",Inter,sans-serif;font-size:17px;flex:none}
 .pdrop>summary .gs{margin-left:auto;font-size:14px;text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pager{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:10px}.pager:empty{display:none}.pager button{min-height:40px;min-width:92px}.pager button:disabled{opacity:.35}
 .pdrop>summary::after{content:"›";font-size:24px;line-height:1;color:var(--mute);transition:transform .15s}.pdrop[open]>summary::after{transform:rotate(90deg)}
 </style>
-<section class="perf"><details class="card pdrop" id="pDrop"><summary><b>Profit &amp; loss</b><span class="gs" id="pSum"></span></summary>
+<section class="perf" data-pg="results"><details class="card pdrop" id="pDrop"><summary><b>Profit &amp; loss</b><span class="gs" id="pSum"></span></summary>
 <div class="row" style="justify-content:flex-end;margin-top:10px"><button id="bTargets" style="min-height:38px">Set targets</button></div><div class="ptiles" id="ptiles"></div>
-<div id="sweep"></div><div id="tplan"></div><div id="sstats"></div><p class="small mute" style="margin:10px 0 0">Trading results only. Deposits and withdrawals made in your OANDA account are listed but never counted as profit or loss. To add or take out money, use the OANDA app or Hub.</p></details></section>
+<div id="sweep"></div><div id="tplan"></div><div id="sstats"></div><p class="small mute" style="margin:10px 0 0">Trading results only. Deposits and withdrawals made in your OANDA account are listed but never counted as profit or loss. To add or take out money, use the OANDA app or Hub.</p></details><details class="card pdrop" id="hDrop"><summary><b>Finished trades</b><span class="gs" id="hSum"></span></summary><div id="history" style="margin-top:8px"></div><div class="pager" id="hPager"></div></details></section>
+<nav class="tabs" id="tabs" aria-label="Pages">
+ <button data-page="home"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg><span>Home</span><i class="badge" id="bdHome" hidden></i></button>
+ <button data-page="markets"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17l6-6 4 4 8-8M15 7h6v6"/></svg><span>Markets</span></button>
+ <button data-page="results"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20V10M12 20V4M19 20v-7"/></svg><span>Results</span></button>
+ <button data-page="alerts"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4zM10 20a2 2 0 0 0 4 0"/></svg><span>Alerts</span><i class="badge" id="bdAlerts" hidden></i></button>
+</nav>
+<style>
+.pg-off{display:none!important}
+body{padding-bottom:calc(76px + env(safe-area-inset-bottom))}
+.tabs{position:fixed;left:0;right:0;bottom:0;z-index:9;display:flex;justify-content:center;gap:4px;padding:6px 8px calc(6px + env(safe-area-inset-bottom));background:var(--panel);border-top:1px solid var(--line);box-shadow:0 -4px 16px rgba(0,0,0,.06)}
+.tabs button{position:relative;flex:1;max-width:150px;display:flex;flex-direction:column;align-items:center;gap:2px;min-height:56px;padding:6px 4px;border:0;border-radius:12px;background:none;color:var(--mute);font-size:12px;font-weight:600}
+.tabs button svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.tabs button[aria-current="page"]{color:var(--ink);background:var(--bg)}
+.tabs .badge{position:absolute;top:4px;left:calc(50% + 6px);min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:var(--accent);color:#fff;font:700 11px/18px Inter,sans-serif;font-style:normal;text-align:center}
+.tabs .badge[hidden]{display:none}
+</style>
 <footer>Easy Investment Odds reads trend, momentum, volatility, breakouts, support and resistance, time-of-day habits, the US dollar and the news, then replays its own rules over recent weeks to show how often they actually worked. Those are odds, not promises: losing trades will happen, and the stop loss on every trade keeps each loss to the amount you chose. Practise on the practice account first. This is a decision tool, not financial advice.</footer>
 </div>
 
@@ -358,6 +374,26 @@ function renderTrades(){const g=D.groups,o=D.others||[];$('#tradesCard').hidden=
   + (()=>{const ga=g.reduce((a,x)=>a+(x.live||[]).reduce((b,t)=>b+t.upl,0),0),oa=o.reduce((a,t)=>a+(t.upl||0),0),n=ga+oa,cnt=g.length+o.length;
     return `<div class="tnet"><span><b>Net profit / loss</b><span class="k">${cnt} open trade${cnt>1?'s':''}${o.length&&g.length?` · app ${ga>=0?'+':''}${money(ga)} · outside ${oa>=0?'+':''}${money(oa)}`:''}</span></span><b class="num ${n>=0?'up':'down'}">${n>=0?'+':''}${money(n)}</b></div>`})()}
 // remember which trades are expanded, so the live refresh doesn't fold them back up
+
+/* ---------- pages ---------- */
+const PAGES=['home','markets','results','alerts'];let page='home';
+function alertTime(a){return +a.t||0}
+function updBadges(){if(!D)return;const n=(D.groups||[]).length,bh=$('#bdHome');bh.hidden=!n;bh.textContent=n;
+ let seen=0;try{seen=+localStorage.getItem('eio:alertsSeen')||0}catch(e){}
+ if(page==='alerts'){const top=D.alerts&&D.alerts.length?alertTime(D.alerts[0]):0;if(top>seen){seen=top;try{localStorage.setItem('eio:alertsSeen',String(top))}catch(e){}}}
+ const na=(D.alerts||[]).filter(a=>alertTime(a)>seen).length,ba=$('#bdAlerts');ba.hidden=!na;ba.textContent=na>9?'9+':na}
+function showPage(p,push){if(!PAGES.includes(p))p='home';const changed=p!==page;page=p;
+ for(const el of document.querySelectorAll('[data-pg]'))el.classList.toggle('pg-off',el.dataset.pg!==p);
+ for(const b of document.querySelectorAll('#tabs [data-page]'))b.setAttribute('aria-current',b.dataset.page===p?'page':'false');
+ try{sessionStorage.setItem('eio:page',p)}catch(e){}
+ if(push&&changed)history.pushState({pg:p},'',location.pathname+location.search.replace(/[?&]p=[a-z]+/,'')+location.hash);
+ if(changed)scrollTo(0,0);
+ if(p==='markets'&&D&&typeof renderDetail==='function')renderDetail();
+ updBadges()}
+$('#tabs').addEventListener('click',e=>{const b=e.target.closest('[data-page]');if(b)showPage(b.dataset.page,true)});
+addEventListener('popstate',e=>showPage(e.state&&e.state.pg||'home',false));
+{let p0=new URLSearchParams(location.search).get('p');if(!p0)try{p0=sessionStorage.getItem('eio:page')}catch(e){}history.replaceState({pg:p0||'home'},'',location.href);showPage(p0||'home',false)}
+let hPage=0;document.addEventListener('click',e=>{const b=e.target.closest&&e.target.closest('[data-hp]');if(!b)return;hPage=Math.max(0,hPage+(+b.dataset.hp));renderLower();$('#hDrop').scrollIntoView({block:'start',behavior:'smooth'})});
 const openT=new Set();document.addEventListener('toggle',e=>{const d=e.target;if(d.classList&&d.classList.contains('trd'))d.open?openT.add(d.dataset.tid):openT.delete(d.dataset.tid)},true);
 function meterHTML(sc){const w=Math.abs(sc)/2;return `<div class="meter" aria-label="Score ${Math.round(sc)}"><i style="${sc>=0?'left:50%':'right:50%'};width:${w}%;background:var(--${sc>=0?'up':'down'})"></i></div>`}
 function renderWatch(){$('#watch').innerHTML=D.markets.map(x=>{const p=x.plan,bt=x.bt;
@@ -424,8 +460,11 @@ function renderPlan(){renderSweep();renderStrat();const P=D.plan,el=$('#tplan');
  const head=`<p class="small" style="margin:12px 0 4px"><b>Target check.</b> Based on the last ${P.basisDays} days (${P.basisTrades} past signals), the method averaged ${P.avgR>=0?'+':''}${P.avgR.toFixed(2)}R per trade, about ${P.tradesPerDay.toFixed(1)} trades a day. At ${money(P.riskAmt)} risk per trade, that is roughly <b>${P.day>=0?'+':''}${money(P.day)} a day</b>, ${money(P.week)} a week, ${money(P.month)} a month. These are averages: real days swing well above and below.</p>`;
  const body=rows.map(([k,lab,t,exp])=>{const r=exp>0?t/exp:Infinity;return `<p class="small" style="margin:2px 0">${lab} target ${money(t)}: ${exp<=0?'<b class="warn">the method has not been profitable lately, so no target is realistic right now.</b>':r<=1.2?'<b class="up">realistic</b> at your current settings.':r<=2?'<b class="warn">ambitious</b>: about '+r.toFixed(1)+'× the average. Expect to miss it often.':'<b class="down">unrealistic</b>: about '+r.toFixed(0)+'× the average. Reaching it would need far more risk than is safe; consider '+money(exp)+'.'}</p>`}).join('');
  el.innerHTML=head+body}
-function renderLower(){renderPerf();renderPlan();$('#alerts').innerHTML=D.alerts.length?D.alerts.map(a=>`<li><b class="${a.dir>0?'up':a.dir<0?'down':''}">${esc(a.title)}</b> <span class="mute small">${esc(tloc(a.t))}</span><br><span class="small">${esc(a.body)}</span></li>`).join(''):'<li class="mute">No alerts yet.</li>';
- const h=D.history;$('#history').innerHTML=h.length?h.map(g=>{const m=mk(g.sym)||{name:g.sym,unit:''},dur=g.closedAt&&g.openedAt?(g.closedAt-g.openedAt)/36e5:null,ex=(g.exits||[]).filter(x=>x.price!=null);
+function renderLower(){renderPerf();renderPlan();updBadges();$('#alerts').innerHTML=D.alerts.length?D.alerts.map(a=>`<li><b class="${a.dir>0?'up':a.dir<0?'down':''}">${esc(a.title)}</b> <span class="mute small">${esc(tloc(a.t))}</span><br><span class="small">${esc(a.body)}</span></li>`).join(''):'<li class="mute">No alerts yet.</li>';
+ const h=D.history,HP=10,hpN=Math.max(1,Math.ceil(h.length/HP));hPage=Math.min(hPage,hpN-1);const hNet=h.reduce((a,g)=>a+(g.pl||0),0),hWon=h.filter(g=>(g.pl||0)>0).length;
+ $('#hSum').innerHTML=h.length?`${h.length} trade${h.length>1?'s':''} · ${hWon} won · <b class="${hNet>=0?'up':'down'}">${hNet>=0?'+':''}${money(hNet)}</b>`:'None yet';
+ $('#hPager').innerHTML=hpN>1?`<button data-hp="-1" ${hPage===0?'disabled':''}>‹ Newer</button><span class="small mute">Page ${hPage+1} of ${hpN}</span><button data-hp="1" ${hPage>=hpN-1?'disabled':''}>Older ›</button>`:'';
+ $('#history').innerHTML=h.length?h.slice(hPage*HP,hPage*HP+HP).map(g=>{const m=mk(g.sym)||{name:g.sym,unit:''},dur=g.closedAt&&g.openedAt?(g.closedAt-g.openedAt)/36e5:null,ex=(g.exits||[]).filter(x=>x.price!=null);
   const kv=(k,v)=>v==null||v===''?'':`<div><span class="k">${k}</span><span class="num">${v}</span></div>`;
   return `<details class="trd" data-tid="h${esc(g.id)}" ${openT.has('h'+g.id)?'open':''}><summary><span><b class="${g.dir>0?'up':'down'}">${g.dir>0?'BUY':'SELL'} ${esc(m.name)}</b><span class="k">Closed ${esc(tloc(g.closedAt))}${g.how?' · '+esc(g.how):''}</span></span><span class="pl"><b class="num ${g.pl>=0?'up':'down'}">${g.pl>=0?'+':''}${money(g.pl||0)}</b>${g.R!=null&&isFinite(g.R)?`<span class="k">${g.R>=0?'+':''}${(+g.R).toFixed(2)}R</span>`:''}</span></summary>
   <div class="tr">${kv('Opened',esc(tloc(g.openedAt))+(g.auto?' · by auto-trading':' · by you'))}${kv('Held for',dur==null?null:dur<1?Math.round(dur*60)+' min':dur<48?dur.toFixed(1)+' hours':(dur/24).toFixed(1)+' days')}
@@ -522,7 +561,7 @@ $('#bKill').onclick=async()=>{if(!$('#bKill').dataset.armed){$('#bKill').dataset
 document.addEventListener('click',async e=>{
  const t=e.target.closest('[data-mode],[data-sym],[data-go],[data-tf],[data-close],[data-closeo],#bPlace,#doAI,#doAI2');if(!t)return;
  if(t.dataset.mode){const k=t.dataset.mode;if(k===EIOCore.modeOf(D.settings))return;if(k==='profit'&&!t.dataset.armed){t.dataset.armed=1;t.textContent='Tap again: no stop loss';say('Profit-only has no normal stop loss: losing trades stay open. Tap again to switch it on.');return}try{const r=await api('/api/mode',{mode:k});D.settings=r.settings;say(k==='profit'?'Profit-only on (practice account). Turn on auto-trading for it to open trades by itself.':`${EIOCore.MODES[k].label} mode on. ${MODE_TXT[k]}.`);render();setTimeout(load,1200)}catch(err){say(err.message)}return}
- if(t.dataset.sym||t.dataset.go){st.sel=t.dataset.sym||t.dataset.go;st.off=0;history.replaceState(null,'','#'+st.sel);renderWatch();renderDetail();if(t.dataset.go||innerWidth<900)$('#detail').scrollIntoView({behavior:'smooth'})}
+ if(t.dataset.sym||t.dataset.go){if(page!=='markets')showPage('markets',true);st.sel=t.dataset.sym||t.dataset.go;st.off=0;history.replaceState(null,'','#'+st.sel);renderWatch();renderDetail();if(t.dataset.go||innerWidth<900)$('#detail').scrollIntoView({behavior:'smooth'})}
  else if(t.dataset.tf){st.tf=t.dataset.tf;st.off=0;renderDetail();if(isSmall(st.tf))loadSmall()}
  else if(t.dataset.close){if(t.dataset.armed){t.disabled=true;try{await api('/api/close',{id:t.dataset.close});say('Trade closed.');await load()}catch(err){say(err.message)}}else{t.dataset.armed=1;t.textContent='Tap again to confirm'}}
  else if(t.dataset.closeo){if(t.dataset.armed){t.disabled=true;try{await api('/api/close-outside',{id:t.dataset.closeo});say('Trade closed.');await load()}catch(err){say(err.message)}}else{t.dataset.armed=1;t.textContent='Tap again to confirm'}}
