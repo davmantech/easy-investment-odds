@@ -183,12 +183,13 @@ footer{padding:16px max(3vw,14px) 40px;max-width:1440px;margin:0 auto;font-size:
 .pdrop>summary::-webkit-details-marker{display:none}
 .pdrop>summary b{font-family:"Inter Tight",Inter,sans-serif;font-size:17px;flex:none}
 .pdrop>summary .gs{margin-left:auto;font-size:14px;text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hfilt{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:10px}.hfilt:empty{display:none}.hfilt button{display:flex;flex-direction:column;align-items:flex-start;gap:2px;min-height:56px;padding:8px 10px;text-align:left;border-radius:12px;font-weight:600}.hfilt button b{font-size:15px}.hfilt button span{font-size:12px;font-weight:500;opacity:.75}.hfilt button[aria-pressed="true"]{background:var(--ink);color:var(--bg);border-color:var(--ink)}.hfilt button[aria-pressed="true"] .up,.hfilt button[aria-pressed="true"] .down{color:inherit}
 .pager{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:10px}.pager:empty{display:none}.pager button{min-height:40px;min-width:92px}.pager button:disabled{opacity:.35}
 .pdrop>summary::after{content:"›";font-size:24px;line-height:1;color:var(--mute);transition:transform .15s}.pdrop[open]>summary::after{transform:rotate(90deg)}
 </style>
 <section class="perf" data-pg="results"><details class="card pdrop" id="pDrop"><summary><b>Profit &amp; loss</b><span class="gs" id="pSum"></span></summary>
 <div class="row" style="justify-content:flex-end;margin-top:10px"><button id="bTargets" style="min-height:38px">Set targets</button></div><div class="ptiles" id="ptiles"></div>
-<div id="sweep"></div><div id="tplan"></div><div id="sstats"></div><p class="small mute" style="margin:10px 0 0">Trading results only. Deposits and withdrawals made in your OANDA account are listed but never counted as profit or loss. To add or take out money, use the OANDA app or Hub.</p></details><details class="card pdrop" id="hDrop"><summary><b>Finished trades</b><span class="gs" id="hSum"></span></summary><div id="history" style="margin-top:8px"></div><div class="pager" id="hPager"></div></details></section>
+<div id="sweep"></div><div id="tplan"></div><div id="sstats"></div><p class="small mute" style="margin:10px 0 0">Trading results only. Deposits and withdrawals made in your OANDA account are listed but never counted as profit or loss. To add or take out money, use the OANDA app or Hub.</p></details><details class="card pdrop" id="hDrop"><summary><b>Finished trades</b><span class="gs" id="hSum"></span></summary><div class="hfilt" id="hFilt" role="group" aria-label="Show finished trades"></div><div id="history" style="margin-top:8px"></div><div class="pager" id="hPager"></div></details></section>
 </aside></div>
 <nav class="tabs" id="tabs" aria-label="Pages">
  <button data-page="home"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg><span>Home</span><i class="badge" id="bdHome" hidden></i></button>
@@ -407,7 +408,7 @@ function showPage(p,push){if(!PAGES.includes(p))p='home';const changed=p!==page;
 $('#tabs').addEventListener('click',e=>{const b=e.target.closest('[data-page]');if(b)showPage(b.dataset.page,true)});
 addEventListener('popstate',e=>showPage(e.state&&e.state.pg||'home',false));
 {let p0=new URLSearchParams(location.search).get('p');if(!p0)try{p0=sessionStorage.getItem('eio:page')}catch(e){}history.replaceState({pg:p0||'home'},'',location.href);showPage(p0||'home',false)}
-let hPage=0;document.addEventListener('click',e=>{const b=e.target.closest&&e.target.closest('[data-hp]');if(!b)return;hPage=Math.max(0,hPage+(+b.dataset.hp));renderLower();$('#hDrop').scrollIntoView({block:'start',behavior:'smooth'})});
+let hPage=0,hFilt='all';document.addEventListener('click',e=>{const b=e.target.closest&&e.target.closest('[data-hf]');if(!b)return;hFilt=b.dataset.hf;hPage=0;renderLower()});document.addEventListener('click',e=>{const b=e.target.closest&&e.target.closest('[data-hp]');if(!b)return;hPage=Math.max(0,hPage+(+b.dataset.hp));renderLower();$('#hDrop').scrollIntoView({block:'start',behavior:'smooth'})});
 const openT=new Set();document.addEventListener('toggle',e=>{const d=e.target;if(d.classList&&d.classList.contains('trd'))d.open?openT.add(d.dataset.tid):openT.delete(d.dataset.tid)},true);
 function meterHTML(sc){const w=Math.abs(sc)/2;return `<div class="meter" aria-label="Score ${Math.round(sc)}"><i style="${sc>=0?'left:50%':'right:50%'};width:${w}%;background:var(--${sc>=0?'up':'down'})"></i></div>`}
 function renderWatch(){$('#watch').innerHTML=D.markets.map(x=>{const p=x.plan,bt=x.bt;
@@ -475,8 +476,11 @@ function renderPlan(){renderSweep();renderStrat();const P=D.plan,el=$('#tplan');
  const body=rows.map(([k,lab,t,exp])=>{const r=exp>0?t/exp:Infinity;return `<p class="small" style="margin:2px 0">${lab} target ${money(t)}: ${exp<=0?'<b class="warn">the method has not been profitable lately, so no target is realistic right now.</b>':r<=1.2?'<b class="up">realistic</b> at your current settings.':r<=2?'<b class="warn">ambitious</b>: about '+r.toFixed(1)+'× the average. Expect to miss it often.':'<b class="down">unrealistic</b>: about '+r.toFixed(0)+'× the average. Reaching it would need far more risk than is safe; consider '+money(exp)+'.'}</p>`}).join('');
  el.innerHTML=head+body}
 function renderLower(){renderPerf();renderPlan();updBadges();$('#alerts').innerHTML=D.alerts.length?D.alerts.map(a=>`<li><b class="${a.dir>0?'up':a.dir<0?'down':''}">${esc(a.title)}</b> <span class="mute small">${esc(tloc(a.t))}</span><br><span class="small">${esc(a.body)}</span></li>`).join(''):'<li class="mute">No alerts yet.</li>';
- const h=D.history,HP=10,hpN=Math.max(1,Math.ceil(h.length/HP));hPage=Math.min(hPage,hpN-1);const hNet=h.reduce((a,g)=>a+(g.pl||0),0),hWon=h.filter(g=>(g.pl||0)>0).length;
- $('#hSum').innerHTML=h.length?`${h.length} trade${h.length>1?'s':''} · ${hWon} won · <b class="${hNet>=0?'up':'down'}">${hNet>=0?'+':''}${money(hNet)}</b>`:'None yet';
+ const hAll=D.history,hW=hAll.filter(g=>(g.pl||0)>0),hL=hAll.filter(g=>(g.pl||0)<=0),hTot=a=>a.reduce((x,g)=>x+(g.pl||0),0);
+ const hBtn=(k,lab,a)=>{const t=hTot(a);return `<button data-hf="${k}" aria-pressed="${hFilt===k}"><span>${lab}</span><b class="${t>0?'up':t<0?'down':''}">${t>0?'+':''}${money(t)}</b><span>${a.length} trade${a.length===1?'':'s'}</span></button>`};
+ $('#hFilt').innerHTML=hAll.length?hBtn('all','All',hAll)+hBtn('won','Won',hW)+hBtn('lost','Lost',hL):'';
+ const h=hFilt==='won'?hW:hFilt==='lost'?hL:hAll,HP=10,hpN=Math.max(1,Math.ceil(h.length/HP));hPage=Math.min(hPage,hpN-1);const hNet=hTot(hAll),hWon=hW.length;
+ $('#hSum').innerHTML=hAll.length?`${hAll.length} trade${hAll.length>1?'s':''} · ${hWon} won · <b class="${hNet>=0?'up':'down'}">${hNet>=0?'+':''}${money(hNet)}</b>`:'None yet';
  $('#hPager').innerHTML=hpN>1?`<button data-hp="-1" ${hPage===0?'disabled':''}>‹ Newer</button><span class="small mute">Page ${hPage+1} of ${hpN}</span><button data-hp="1" ${hPage>=hpN-1?'disabled':''}>Older ›</button>`:'';
  $('#history').innerHTML=h.length?h.slice(hPage*HP,hPage*HP+HP).map(g=>{const m=mk(g.sym)||{name:g.sym,unit:''},dur=g.closedAt&&g.openedAt?(g.closedAt-g.openedAt)/36e5:null,ex=(g.exits||[]).filter(x=>x.price!=null);
   const kv=(k,v)=>v==null||v===''?'':`<div><span class="k">${k}</span><span class="num">${v}</span></div>`;
@@ -486,7 +490,7 @@ function renderLower(){renderPerf();renderPlan();updBadges();$('#alerts').innerH
   ${kv(g.mode==='profit'?'Disaster stop':'Stop',g.sl!=null?fp(g.sl,g.entry):null)}${g.mode==='profit'?kv('Profit lock',g.locked?`+${g.lockPct}%`:'not reached'):kv('Targets',g.tp1!=null?fp(g.tp1,g.entry)+(g.tp2!==g.tp1?' / '+fp(g.tp2,g.entry):''):null)}
   ${kv(g.mode==='profit'?'Committed':'Risked',g.mode==='profit'&&g.margin?money(g.margin):g.riskAmt?money(g.riskAmt):null)}${kv('Strategy',[g.mode==='profit'?'Profit-only':'',g.strategy||'',g.conf?g.conf+' confidence':''].filter(Boolean).join(' · ')||null)}
   ${kv('Financing',g.financing?money(g.financing):null)}
-  ${(g.why||[]).length?`<div class="small" style="grid-column:1/-1"><b>Why it was opened:</b> ${esc(g.why.join('; '))}</div>`:''}${(g.warn||[]).length?`<div class="small mute" style="grid-column:1/-1"><b>Warnings at the time:</b> ${esc(g.warn.join('; '))}</div>`:''}</div></details>`}).join(''):'<p class="mute small">No finished trades yet. Results appear here once trades close.</p>'}
+  ${(g.why||[]).length?`<div class="small" style="grid-column:1/-1"><b>Why it was opened:</b> ${esc(g.why.join('; '))}</div>`:''}${(g.warn||[]).length?`<div class="small mute" style="grid-column:1/-1"><b>Warnings at the time:</b> ${esc(g.warn.join('; '))}</div>`:''}</div></details>`}).join(''):hAll.length?`<p class="mute small">No ${hFilt==='won'?'winning':'losing'} trades in the last ${hAll.length}.</p>`:'<p class="mute small">No finished trades yet. Results appear here once trades close.</p>'}
 
 /* ---------- chart ---------- */
 let G=null;
