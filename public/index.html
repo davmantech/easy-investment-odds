@@ -103,6 +103,7 @@ header{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;justify-cont
 .tnet{display:flex;align-items:center;gap:12px;margin-top:10px;padding:12px 14px 4px;border-top:1px solid var(--line)}.tnet>span{flex:1}.tnet b{font-family:"Inter Tight",Inter,sans-serif;font-size:17px}.tnet .k{display:block;font-size:12px;color:var(--mute)}.tnet>b.num{font-size:19px;margin-right:22px}
 @media(max-width:700px){.tr{grid-template-columns:1fr 1fr}.tr>:first-child{grid-column:1/-1}.tr>button{grid-column:1/-1}}
 </style>
+<div class="desk"><div class="dmain">
 <div class="wrap" data-pg="home">
  <section class="autobar modebar" id="modebar"></section>
  <section class="autobar" id="autobar"></section>
@@ -158,6 +159,7 @@ table.t{width:100%;border-collapse:collapse}table.t td,table.t th{padding:6px 4p
  <section class="watch" id="watch" aria-label="Markets"></section>
  <section class="detail" id="detail" aria-live="polite"></section>
 </main>
+</div><aside class="dside" aria-label="Results and alerts">
 
 <style>
 .lower{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;padding:16px max(3vw,14px) 24px;max-width:1440px;margin:0 auto}
@@ -187,6 +189,7 @@ footer{padding:16px max(3vw,14px) 40px;max-width:1440px;margin:0 auto;font-size:
 <section class="perf" data-pg="results"><details class="card pdrop" id="pDrop"><summary><b>Profit &amp; loss</b><span class="gs" id="pSum"></span></summary>
 <div class="row" style="justify-content:flex-end;margin-top:10px"><button id="bTargets" style="min-height:38px">Set targets</button></div><div class="ptiles" id="ptiles"></div>
 <div id="sweep"></div><div id="tplan"></div><div id="sstats"></div><p class="small mute" style="margin:10px 0 0">Trading results only. Deposits and withdrawals made in your OANDA account are listed but never counted as profit or loss. To add or take out money, use the OANDA app or Hub.</p></details><details class="card pdrop" id="hDrop"><summary><b>Finished trades</b><span class="gs" id="hSum"></span></summary><div id="history" style="margin-top:8px"></div><div class="pager" id="hPager"></div></details></section>
+</aside></div>
 <nav class="tabs" id="tabs" aria-label="Pages">
  <button data-page="home"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg><span>Home</span><i class="badge" id="bdHome" hidden></i></button>
  <button data-page="markets"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17l6-6 4 4 8-8M15 7h6v6"/></svg><span>Markets</span></button>
@@ -194,8 +197,19 @@ footer{padding:16px max(3vw,14px) 40px;max-width:1440px;margin:0 auto;font-size:
  <button data-page="alerts"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4zM10 20a2 2 0 0 0 4 0"/></svg><span>Alerts</span><i class="badge" id="bdAlerts" hidden></i></button>
 </nav>
 <style>
-.pg-off{display:none!important}
-body{padding-bottom:calc(76px + env(safe-area-inset-bottom))}
+.desk,.dmain,.dside{display:contents}
+@media(max-width:1199px){.pg-off{display:none!important}body{padding-bottom:calc(76px + env(safe-area-inset-bottom))}}
+@media(min-width:1200px){
+ .tabs{display:none!important}
+ .desk{display:grid;grid-template-columns:minmax(0,1fr) clamp(360px,28vw,460px);gap:20px;max-width:1760px;margin:0 auto;padding:0 max(2vw,16px);align-items:start}
+ .dmain{display:block;min-width:0}.dmain .wrap,.dmain main{max-width:none;padding-left:0;padding-right:0}
+ .dside{display:flex;flex-direction:column;gap:16px;position:sticky;top:0;max-height:100vh;overflow:auto;padding:16px 2px 16px;scrollbar-width:thin}
+ .dside .perf{order:1;padding:0;max-width:none;width:100%}.dside .lower{order:2;padding:0;max-width:none;width:100%;display:block}
+ .dside .ptiles{grid-template-columns:1fr 1fr}
+ .dside .pdrop>summary{flex-wrap:wrap;row-gap:2px}.dside .pdrop>summary .gs{white-space:normal;flex:1 1 160px}
+ .dside .tr{grid-template-columns:1fr 1fr}.dside .tr>:first-child,.dside .tr>button{grid-column:1/-1}
+ footer{max-width:1760px}
+}
 .tabs{position:fixed;left:0;right:0;bottom:0;z-index:9;display:flex;justify-content:center;gap:4px;padding:6px 8px calc(6px + env(safe-area-inset-bottom));background:var(--panel);border-top:1px solid var(--line);box-shadow:0 -4px 16px rgba(0,0,0,.06)}
 .tabs button{position:relative;flex:1;max-width:150px;display:flex;flex-direction:column;align-items:center;gap:2px;min-height:56px;padding:6px 4px;border:0;border-radius:12px;background:none;color:var(--mute);font-size:12px;font-weight:600}
 .tabs button svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
@@ -376,11 +390,11 @@ function renderTrades(){const g=D.groups,o=D.others||[];$('#tradesCard').hidden=
 // remember which trades are expanded, so the live refresh doesn't fold them back up
 
 /* ---------- pages ---------- */
-const PAGES=['home','markets','results','alerts'];let page='home';
+const PAGES=['home','markets','results','alerts'];let page='home';const isDesk=()=>matchMedia('(min-width:1200px)').matches;
 function alertTime(a){return +a.t||0}
 function updBadges(){if(!D)return;const n=(D.groups||[]).length,bh=$('#bdHome');bh.hidden=!n;bh.textContent=n;
  let seen=0;try{seen=+localStorage.getItem('eio:alertsSeen')||0}catch(e){}
- if(page==='alerts'){const top=D.alerts&&D.alerts.length?alertTime(D.alerts[0]):0;if(top>seen){seen=top;try{localStorage.setItem('eio:alertsSeen',String(top))}catch(e){}}}
+ if(page==='alerts'||isDesk()){const top=D.alerts&&D.alerts.length?alertTime(D.alerts[0]):0;if(top>seen){seen=top;try{localStorage.setItem('eio:alertsSeen',String(top))}catch(e){}}}
  const na=(D.alerts||[]).filter(a=>alertTime(a)>seen).length,ba=$('#bdAlerts');ba.hidden=!na;ba.textContent=na>9?'9+':na}
 function showPage(p,push){if(!PAGES.includes(p))p='home';const changed=p!==page;page=p;
  for(const el of document.querySelectorAll('[data-pg]'))el.classList.toggle('pg-off',el.dataset.pg!==p);
@@ -561,7 +575,7 @@ $('#bKill').onclick=async()=>{if(!$('#bKill').dataset.armed){$('#bKill').dataset
 document.addEventListener('click',async e=>{
  const t=e.target.closest('[data-mode],[data-sym],[data-go],[data-tf],[data-close],[data-closeo],#bPlace,#doAI,#doAI2');if(!t)return;
  if(t.dataset.mode){const k=t.dataset.mode;if(k===EIOCore.modeOf(D.settings))return;if(k==='profit'&&!t.dataset.armed){t.dataset.armed=1;t.textContent='Tap again: no stop loss';say('Profit-only has no normal stop loss: losing trades stay open. Tap again to switch it on.');return}try{const r=await api('/api/mode',{mode:k});D.settings=r.settings;say(k==='profit'?'Profit-only on (practice account). Turn on auto-trading for it to open trades by itself.':`${EIOCore.MODES[k].label} mode on. ${MODE_TXT[k]}.`);render();setTimeout(load,1200)}catch(err){say(err.message)}return}
- if(t.dataset.sym||t.dataset.go){if(page!=='markets')showPage('markets',true);st.sel=t.dataset.sym||t.dataset.go;st.off=0;history.replaceState(null,'','#'+st.sel);renderWatch();renderDetail();if(t.dataset.go||innerWidth<900)$('#detail').scrollIntoView({behavior:'smooth'})}
+ if(t.dataset.sym||t.dataset.go){if(page!=='markets'&&!isDesk())showPage('markets',true);st.sel=t.dataset.sym||t.dataset.go;st.off=0;history.replaceState(null,'','#'+st.sel);renderWatch();renderDetail();if(t.dataset.go||innerWidth<900)$('#detail').scrollIntoView({behavior:'smooth'})}
  else if(t.dataset.tf){st.tf=t.dataset.tf;st.off=0;renderDetail();if(isSmall(st.tf))loadSmall()}
  else if(t.dataset.close){if(t.dataset.armed){t.disabled=true;try{await api('/api/close',{id:t.dataset.close});say('Trade closed.');await load()}catch(err){say(err.message)}}else{t.dataset.armed=1;t.textContent='Tap again to confirm'}}
  else if(t.dataset.closeo){if(t.dataset.armed){t.disabled=true;try{await api('/api/close-outside',{id:t.dataset.closeo});say('Trade closed.');await load()}catch(err){say(err.message)}}else{t.dataset.armed=1;t.textContent='Tap again to confirm'}}
