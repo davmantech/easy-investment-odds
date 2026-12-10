@@ -59,6 +59,7 @@ function EIOCore(env){
  const ccy=()=>(st.account&&st.account.currency)||'AUD';
  const money=v=>v==null||isNaN(v)?'–':(v<0?'−':'')+ccy()+' '+Math.abs(v).toLocaleString('en-AU',{maximumFractionDigits:0});
  const tloc=t=>new Date(t).toLocaleString('en-AU',{timeZone:tz(),weekday:'short',hour:'2-digit',minute:'2-digit'});
+ const tdate=t=>{const d=new Date(t),y=o=>d.toLocaleString('en-AU',{timeZone:tz(),...o});return `${y({weekday:'short'})} ${y({day:'numeric',month:'short'})}${y({year:'numeric'})!==new Date(now()).toLocaleString('en-AU',{timeZone:tz(),year:'numeric'})?' '+y({year:'numeric'}):''}, ${y({hour:'numeric',minute:'2-digit'})}`}; /* e.g. Thu 10 Dec, 2:40 pm */
 
  /* ---------- clocks ---------- */
  function etParts(d){const p={};for(const x of new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',weekday:'short',day:'numeric',hour:'numeric',minute:'numeric',hourCycle:'h23'}).formatToParts(d||new Date(now())))p[x.type]=x.value;return {wd:p.weekday,day:+p.day,h:(+p.hour)%24,m:+p.minute}}
@@ -255,7 +256,7 @@ function EIOCore(env){
   if(p.dir<0)lines.push('<span class="mute">A SELL (also called "short") makes money if the price falls.</span>');
   return lines}
 
- return {betKey,sameBet,rollLabel,reopenAfterBreak,leverage,symOpen,kindOf,nextOpen,isWeekendClose,openLabel,KNOWN,DEFAULT_SETTINGS,meta,quoteToUSD,fp,money,tloc,etParts,marketOpen,calendarRisk,sessions,sessionOf,hKey,hLab,WD,etWd,patterns,sigH,activity,hourNow,aiTime,usdStrength,groups,todayPL,openLoss,dayRoom,locked,decide,tapText,grade,RANK}
+ return {tdate,betKey,sameBet,rollLabel,reopenAfterBreak,leverage,symOpen,kindOf,nextOpen,isWeekendClose,openLabel,KNOWN,DEFAULT_SETTINGS,meta,quoteToUSD,fp,money,tloc,etParts,marketOpen,calendarRisk,sessions,sessionOf,hKey,hLab,WD,etWd,patterns,sigH,activity,hourNow,aiTime,usdStrength,groups,todayPL,openLoss,dayRoom,locked,decide,tapText,grade,RANK}
 }
 EIOCore.KNOWN=KNOWN;EIOCore.MODES=MODES;EIOCore.MODE_KEYS=MODE_KEYS;EIOCore.modeOf=modeOf;EIOCore.PO_DEFAULT=PO_DEFAULT;EIOCore.poOf=poOf;EIOCore.poTimes=poTimes;EIOCore.wallToUTC=wallToUTC;EIOCore.poCutsOn=poCutsOn;EIOCore.DEFAULT_SETTINGS=DEFAULT_SETTINGS;
 if(typeof module!=='undefined')module.exports=EIOCore;else root.EIOCore=EIOCore;
