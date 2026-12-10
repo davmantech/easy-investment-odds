@@ -250,7 +250,7 @@ async function manageTrades() {
         if (upl < g.margin * want / 100) { // already back below that level: a locked trade closes now; an unlocked one (e.g. after lowering the lock) waits to get back there
           if (g.locked && upl > 0) await closeGroup(g, `profit lock: fell back to +${want}%`);
         } else try { for (const id of alive) await broker.setStop(id, g.sym, lockPx); g.locked = true; g.lockPct = want; g.lockAt = lockPx; save();
-          if (first) await notify(`Profit locked: ${m.name}`, `It reached +${NP.lock}% of the money committed. If it falls back there (${core.fp(lockPx, g.entry)}), it closes with about +${core.money(lockAmt)}. If it keeps rising, the lock follows ${trail}% behind the best profit, with no fixed take-profit.`, { sym: g.sym, kind: 'tp1', dir: g.dir }); }
+          if (first) await notify(`Profit locked: ${m.name}`, `It reached +${NP.lock}% of the money committed. If it falls back there (${core.fp(lockPx, g.entry)}), it closes with about +${core.money(lockAmt)}. If it keeps rising, the lock follows ${trail}% behind the best profit, with no fixed take-profit. It stays open through the midnight close.`, { sym: g.sym, kind: 'tp1', dir: g.dir }); }
         catch (e) { // the price may already be back below the new lock level: close now while still in profit; otherwise try again next check
           if (upl > 0 && upl <= g.margin * want / 100) await closeGroup(g, `profit lock: fell back to +${want}%`); else noteErr('Profit lock: ' + e.message); }
       }
