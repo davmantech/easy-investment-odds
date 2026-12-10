@@ -161,7 +161,7 @@ function profitSim(a,opt){
    peak=Math.max(peak,fP);
    if(peak>=P.lock){const w=Math.max(P.lock,Math.floor((peak-P.trail)*2)/2);if(lock==null||w>lock)lock=w}
    const k=P.cutIn(bars[b].t,bars[b].t+9e5);let cut=!!k;if(k==='midnight')crossedMid=true;
-   if(cut){const cp=pct(s.c[b]);if(cp>0){r=cp;how='closetime';break}}
+   if(cut&&!(k==='midnight'&&lock!=null)){const cp=pct(s.c[b]);if(cp>0){r=cp;how='closetime';break}} /* midnight: trades past the profit lock keep trailing */
    if(P.weekendClose&&b+1<n&&bars[b+1].t-bars[b].t>864e5){const cp=pct(s.c[b]);if(cp<0){r=cp;how='weekend';break}} // losing trades are closed before the weekend
   }
   if(r==null){b=Math.min(b,n-1);r=pct(s.c[b]);how=b>=n-1?'open':'timeout'} // timeout = closed at the time limit

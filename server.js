@@ -329,14 +329,15 @@ function poReset() { const P = EIOCore.poOf(settings); st.po = { cut: poCut(), p
 async function poCheck() {
   const list = poGroups(); if (settings.strategy !== 'profit' && !list.length) return;
   const P = EIOCore.poOf(settings); if (!st.po) poReset();
-  if (st.po.cut !== poCut()) { // a profit-close time (midnight, 8:25 am): close everything in profit, then refill the empty slots
-    let closed = 0, sum = 0;
+  if (st.po.cut !== poCut()) { // a profit-close time (midnight, 8:25 am): close trades in profit, then refill the empty slots
+    let closed = 0, sum = 0, kept = 0; const mid = poCutAt().kind === 'midnight' && st.po.cut !== 'old';
     for (const g of list) { const u = poUpl(g), open = st.openBySym ? st.openBySym[g.sym] !== false : true;
+      if (mid && u > 0 && (g.locked || u >= g.margin * P.lock / 100)) { kept++; continue; } // midnight: a trade already past the profit lock keeps running on its trailing lock
       if (u > 0 && open) { await closeGroup(g, `${poCutAt().kind === 'midnight' ? 'midnight' : 'morning'} close: closed in profit`); closed++; sum += u; } }
     const kind = st.po.cut === 'old' ? null : poCutAt().kind;
     st.po.hold = kind === 'morning' ? { at: +poCutAt().key || Date.now(), closed: {}, ok: {} } : null; // after the morning close: wait for the next trading period (timed from the close itself, in case the server was asleep)
     st.po.cut = poCut(); st.po.permits = Math.max(0, P.slots - (list.length - closed)); save();
-    if (closed) await notify('Profit-only: profits closed', `Closed ${closed} trade${closed > 1 ? 's' : ''} in profit (about +${core.money(sum)}). ${list.length - closed} losing trade${list.length - closed === 1 ? '' : 's'} kept open. Up to ${st.po.permits} new position${st.po.permits === 1 ? '' : 's'} can open ${st.po.hold ? 'once markets reopen after the daily break' : 'now'}.`, { kind: 'info' });
+    if (closed) await notify('Profit-only: profits closed', `Closed ${closed} trade${closed > 1 ? 's' : ''} in profit (about +${core.money(sum)}).${kept ? ` ${kept} past the +${P.lock}% profit lock kept running on its trailing lock.` : ''} ${list.length - closed - kept} losing trade${list.length - closed - kept === 1 ? '' : 's'} kept open. Up to ${st.po.permits} new position${st.po.permits === 1 ? '' : 's'} can open ${st.po.hold ? 'once markets reopen after the daily break' : 'now'}.`, { kind: 'info' });
   }
   const H = st.po.hold;
   if (H) { // a market counts as reopened once the app has seen it closed for its daily break and open again

@@ -25,10 +25,11 @@ const pct=(g,price)=>{const lev={EUR_USD:30,GBP_USD:30,AUD_USD:30,XAU_USD:20,WTI
  const ge2=s.groups.find(g=>g.sym==='EUR_USD');check(!!ge2,'after a profit, the market is re-entered straight away while the signal is still good',ge2?'reopened':'not reopened; permits '+s.po.permits);
  // P3 midnight close: GBP winner, AUD loser
  const gg=s.groups.find(g=>g.sym==='GBP_USD'),ga=s.groups.find(g=>g.sym==='AUD_USD');
- await setT(at('Australia/Adelaide',2026,12,9,23,58));await ctl({cmd:'price',sym:'GBP_USD',p:pct(gg)(4)});await ctl({cmd:'price',sym:'AUD_USD',p:pct(ga)(-20)});await tick();
+ await setT(at('Australia/Adelaide',2026,12,9,23,58));await ctl({cmd:'price',sym:'GBP_USD',p:pct(gg)(4)});await ctl({cmd:'price',sym:'AUD_USD',p:pct(ga)(-20)});const ge3=(await state()).groups.find(g=>g.sym==='EUR_USD');await ctl({cmd:'price',sym:'EUR_USD',p:pct(ge3)(14)});await tick();await adv(1);await tick();
  await setT(at('Australia/Adelaide',2026,12,10,0,1));await tick();s=await state();await adv(1);await tick();s=await state();
  h=s.history.find(x=>x.id===gg.id);check(h&&/midnight/.test(h.how),'midnight: the winning trade is closed',h&&`${h.how} +${h.pl.toFixed(0)}`);
  check(s.groups.some(g=>g.id===ga.id),'midnight: the losing trade is kept open');
+ { const e=s.groups.find(g=>g.id===ge3.id);check(e&&e.locked,'midnight: a trade already past the profit lock (+14%, lock 10%) keeps running on its trailing lock',e?`locked at +${e.lockPct}%`:'closed: '+(s.history.find(x=>x.id===ge3.id)||{}).how); }
  check(s.groups.some(g=>g.sym==='GBP_USD'&&g.id!==gg.id),'midnight: the winner\'s market is re-entered straight away',`open: ${s.groups.map(g=>g.sym).join(',')}`);
  // P4 8:25 am close and hold until the daily break has passed
  for(const g of s.groups){if(g.sym!=='AUD_USD')await ctl({cmd:'price',sym:g.sym,p:pct(g)(3)})}

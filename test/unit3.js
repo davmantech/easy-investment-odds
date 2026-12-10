@@ -47,10 +47,13 @@ const P=EIOCore.poOf({po:{disaster:50}});ok(P.disaster===25&&P.maxDays===3&&P.we
 const src=fs.readFileSync(APP+'engine.js','utf8').replace('G.EIO={','G.EIO={profitSim,');const ctx={module:{},globalThis:{}};vm.createContext(ctx);vm.runInContext(src,ctx);const PS=ctx.module.exports.profitSim;
 function sim(path,opt={}){const n=62+path.length+2,o=[],h=[],l=[],c=[],bs=[],sc=[],ob=[];let t=Date.UTC(2026,11,9,1,0);
  for(let i=0;i<n;i++){const p=i<=61?100:(path[i-62]??path[path.length-1]),pv=i<=61?100:(path[i-63]??100);o.push(pv);c.push(p);h.push(Math.max(p,pv));l.push(Math.min(p,pv));if(opt.gapAt===i)t+=2.5*864e5;bs.push({t});t+=9e5;sc.push(null);ob.push({ob:null,os:null})}sc[60]={score:90};
- return PS({s:{o,h,l,c},bars:bs,scores:sc,rscores:Array(n).fill(null),obos:ob,revs:Array(n).fill(null)},{po:{lock:10,trail:5,disaster:25,maxDays:3,weekendClose:opt.wk!==false,lev:10,finDay:0,tzMin:()=>600,cutIn:()=>null},spread:0,minRank:2})}
+ return PS({s:{o,h,l,c},bars:bs,scores:sc,rscores:Array(n).fill(null),obos:ob,revs:Array(n).fill(null)},{po:{lock:10,trail:5,disaster:25,maxDays:3,weekendClose:opt.wk!==false,lev:10,finDay:0,tzMin:()=>600,cutIn:(t0)=>opt.cutAt!=null&&t0===bs[opt.cutAt].t?(opt.cutKind||'midnight'):null},spread:0,minRank:2})}
 let r=sim([99.5,99,98,97.4]);ok(r.disasters===1&&r.avg===-25,'replay: disaster at -25%');
 r=sim(Array(320).fill(99.5));ok(r.n===1&&Math.abs(r.avg+5)<1e-9&&r.stuck===1,'replay: a losing trade is closed at the 3-day limit ('+r.avg.toFixed(1)+'%)');
 r=sim([99.6,99.5,99.5,101,102],{gapAt:65});ok(r.n===1&&r.avg<0,'replay: a losing trade is closed before a weekend gap ('+r.avg.toFixed(1)+'%)');
 r=sim([99.6,99.5,99.5,101,102,101.4],{gapAt:65,wk:false});ok(r.avg>0,'without the weekend rule it would have been held');
 r=sim([99.5,99.4,101,102,101.4]);ok(r.early&&r.early.buy&&r.recent&&r.early.n==null&&(r.early.buy.n+r.recent.buy.n)===r.buy.n,'replay splits results into the last 2 weeks and the weeks before (held-back check)');
+r=sim([100.1,100.15,100.2,100.15,100.1],{cutAt:64});ok(r.n===1&&r.avg>0&&r.avg<10,'replay: at midnight a small profit (below the lock) is banked ('+r.avg.toFixed(1)+'%)');
+r=sim([100.6,101.2,101.1,101.15,101.05,100.5],{cutAt:64});ok(r.n===1&&Math.abs(r.avg-10)<1e-9,'replay: at midnight a trade past the profit lock keeps running and later closes on its lock (+'+r.avg.toFixed(1)+'%)');
+r=sim([100.6,101.2,101.1,101.15,101.05,100.5],{cutAt:64,cutKind:'morning'});ok(r.n===1&&r.avg>10,'replay: the morning close still banks it ('+r.avg.toFixed(1)+'%)');
 console.log(`unit3: ${pass} passed, ${fail} failed`);
