@@ -87,6 +87,15 @@ header{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;justify-cont
 .wrap{max-width:1440px;margin:0 auto;padding:16px max(3vw,14px);display:grid;gap:16px}
 .hero>div{display:flex;flex-wrap:wrap;gap:12px 20px;align-items:center;justify-content:space-between;border-radius:14px;padding:16px 20px;background:var(--panel);border:1px solid var(--line)}
 .hero .go{background:var(--ink);color:var(--bg);border-color:var(--ink)}.hero h2{font-size:clamp(20px,2.6vw,28px)}.hero p{margin:2px 0 0;font-size:14px;opacity:.8}
+.hero .status{display:block;padding:0;overflow:hidden}
+.status .stop{display:flex;align-items:center;gap:14px;padding:16px 20px;flex-wrap:wrap}.status .stop>div{flex:1 1 220px}
+.status .sic{font-size:20px;width:28px;text-align:center}.st-go .stop{background:var(--ink);color:var(--bg)}.st-go .stop button{background:var(--bg);color:var(--ink);border-color:var(--bg)}
+.st-stop .sic,.st-full .sic{color:var(--warn,#b7791f)}
+.slist{border-top:1px solid var(--line)}.slist>summary{cursor:pointer;padding:12px 20px;font-weight:600;font-size:14px;list-style:none;display:flex;flex-wrap:wrap;gap:4px 10px;align-items:baseline}.slist>summary::-webkit-details-marker{display:none}.slist>summary::after{content:'›';margin-left:auto;transition:transform .2s}.slist[open]>summary::after{transform:rotate(90deg)}
+.srow{display:grid;grid-template-columns:minmax(110px,180px) auto minmax(0,1fr);gap:4px 12px;align-items:start;width:100%;text-align:left;padding:10px 20px;border:0;border-top:1px solid var(--line);border-radius:0;background:none;font-weight:400;min-height:0}
+.srow:hover{background:var(--bg)}.srow .sn{font-weight:700;font-size:14px}.srow .sw2{font-size:13px;line-height:1.4}.srow .snd{color:var(--mute)}.srow .warnc{color:var(--down)}
+.sk{font:600 12px/1 Inter,sans-serif;padding:4px 8px;border-radius:6px;background:var(--steel);white-space:nowrap}.sk-in{background:var(--ink);color:var(--bg)}.sk-closed{opacity:.6}
+@media(max-width:640px){.srow{grid-template-columns:1fr auto}.srow .sw2{grid-column:1/-1}}
 .hero .go button{background:var(--bg);color:var(--ink);border-color:var(--bg)}
 .trades{display:grid;gap:10px}
 .tr{display:grid;grid-template-columns:minmax(0,1.5fr) repeat(6,minmax(0,1fr)) auto;gap:10px;align-items:center;padding:12px 14px;border-radius:12px;background:var(--bg)}
@@ -285,7 +294,7 @@ footer{padding:16px max(3vw,14px) 40px;max-width:1440px;margin:0 auto;font-size:
    <label>Monthly profit target<input id="sTM" type="number" step="10" min="0" placeholder="0 = off"></label>
   </div>
   <label class="help" style="display:block;margin-top:10px"><b style="color:var(--ink);font-size:15px">When a target is reached</b>
-   <select id="sAfter" style="margin-top:6px"><option value="stop">Stop auto-trading for the rest of the period (lock in profits)</option><option value="halfBoth">Keep trading: take-profits 50% closer and half-size trades</option><option value="halfTP">Keep trading: take-profits 50% closer, same trade size</option><option value="continue">Keep trading normally</option></select></label>
+   <select id="sAfter" style="margin-top:6px"><option value="continue">Keep trading normally</option><option value="halfBoth">Keep trading: take-profits 50% closer and half-size trades</option><option value="halfTP">Keep trading: take-profits 50% closer, same trade size</option></select></label>
   <p class="help">Closer take-profits are hit more often, but each win is smaller while the stop loss stays where it is. "Half-size" also halves the risk, which makes it the more careful way to keep trading. Targets never make the app take bigger trades to catch up.</p>
  </div></details>
  <details class="grp" id="g-reports"><summary><b>Statements &amp; notifications</b><span class="gs" id="gsReports"></span></summary><div class="gb">
@@ -355,14 +364,35 @@ function renderMode(){if(document.activeElement&&document.activeElement.id==='po
 function renderAuto(){const b=$('#autobar'),a=D.auto||{},on=!!D.settings.autoTrade;
  if(D.live){b.innerHTML='<span class="small">Auto-trading is off on a live account. You confirm every trade.</span>';return}
  b.innerHTML=`<label class="sw" style="border:0;padding:0;background:none"><input type="checkbox" id="autoSw" role="switch" ${on?'checked':''}><span><b>Auto-trading ${on?'ON':'OFF'}</b><br><span class="small mute">${on?(a.targetRest?`Resting: ${a.targetRest==='day'?'daily':a.targetRest==='week'?'weekly':'monthly'} profit target reached`:a.reduced?`Target reached: ${D.settings.afterTarget==='halfBoth'?'half-size trades, ':''}take-profits 50% closer`:a.pausedUntil?`Paused until ${esc(tloc(a.pausedUntil))} after losses in a row`:(D.po&&D.po.on?`The app places trades by itself · ${D.po.open} of ${D.po.slots} Profit-only positions running`:`The app places trades by itself · ${a.today||0} of ${D.settings.maxPerDay} used today`)):'Turn on to let the app trade the practice account by itself'}</span></span></label><button id="autoMore">Safety settings</button><label class="sw" style="border:0;padding:0;background:none;flex-basis:100%"><input type="checkbox" id="rebSw" role="switch" ${D.settings.rebound?'checked':''}><span><b>Rebound trades ${D.settings.rebound?'ON':'OFF'}</b><br><span class="small mute">${D.settings.rebound?'Also trades bounces inside sideways ranges, when there is no trend to follow':'Turn on to also trade bounces when the market is going sideways'}</span></span></label>${D.settings.strategy==='profit'?`<label class="sw" style="border:0;padding:0;background:none;flex-basis:100%"><input type="checkbox" id="revSw" role="switch" ${D.settings.reversal!==false?'checked':''}><span><b>Reversal trades ${D.settings.reversal!==false?'ON':'OFF'}</b><br><span class="small mute">${D.settings.reversal!==false?'Profit-only: after an overbought or oversold stretch, trades the swing back once the turn is confirmed, and only on markets where this has worked before':'Turn on to trade confirmed swings back after overbought or oversold stretches (Profit-only)'}</span></span></label>`:''}`}
-function whyNone(){const cnt={};for(const m of D.markets){const p=m.plan;if(!p)continue;const k=p.action.startsWith('Skip')?'skip':p.action.startsWith('Weak')?'weak':p.action.startsWith('Wait: big')?'news':p.action==='Wait'?'wait':p.action.startsWith('Market closed')?'closed':p.action.startsWith('Good ')?'full':p.action.startsWith("You're in")?'in':null;if(k)(cnt[k]=cnt[k]||[]).push(m.name)}
- const L={skip:n=>`${n} skipped because the method has been losing on ${n>1?'them':'it'} lately`,weak:n=>`${n} with only a weak signal`,news:n=>`${n} waiting for big news to pass`,wait:n=>`${n} with no setup yet`,closed:n=>`${n} closed`,full:n=>`${n} with a setup but your open-trade limit is reached`,in:n=>`${n} already in a trade`};
- return Object.entries(cnt).map(([k,v])=>`${L[k](v.length)} (${v.map(esc).join(', ')})`).join('; ')}
 function renderHero(){if(!D.marketOpen&&!D.mock&&!(D.account&&D.account.locked)){const MI=D.marketInfo||{};$('#hero').innerHTML=`<div><div><h2>${MI.weekend?'Markets are closed for the weekend':'Markets are on their daily break'}</h2><p>Trading reopens <b>${esc(MI.nextOpenLabel||'soon')}</b> (your time). ${MI.weekend?"Prices below are Friday's close. ":''}The app starts watching again then and will alert you.</p></div></div>`;return}
- const c=D.markets.filter(m=>m.plan&&m.plan.go).sort((a,b)=>b.plan.cr-a.plan.cr||Math.abs(b.plan.score)-Math.abs(a.plan.score)),h=$('#hero');
+ const h=$('#hero'),A=D.auto||{},on=!!(D.settings.autoTrade&&!D.live),ms=D.markets.filter(m=>m.plan),PO=D.po&&D.po.on;
  if(D.account&&D.account.locked){h.innerHTML='<div><div><h2>Done for today</h2><p>You hit your daily loss limit. New trades are paused until tomorrow.</p></div></div>';return}
- if(!c.length){const any=D.markets.some(m=>m.plan);const why=whyNone();h.innerHTML=`<div><div><h2>${any?'No strong trades right now':'Checking the markets…'}</h2>${why?`<p><b>Why:</b> ${why}</p>`:''}<p>${any?(D.settings.autoTrade?'Auto-trading is on: the app will place the next good trade for you and tell you.':'The app is watching every market and will alert you when a good one appears. Most of the time the right move is to wait.'):'This takes a few seconds.'}</p></div></div>`;return}
- const b=c[0];h.innerHTML=`<div class="go"><div><p>Best opportunity right now</p><h2>${b.plan.dir>0?'BUY':'SELL'} ${esc(b.name)} · ${esc(b.plan.conf)} confidence</h2>${c.length>1?`<p>${c.length-1} more good setup${c.length>2?'s':''} below</p>`:''}</div><button data-go="${esc(b.sym)}">Show me</button></div>`}
+ if(!ms.length){h.innerHTML='<div><div><h2>Checking the markets…</h2><p>This takes a few seconds.</p></div></div>';return}
+ const kind=p=>p.go?'ready':p.action.startsWith('Market closed')?'closed':p.action.startsWith("You're in")?'in':'wait';
+ const c=ms.filter(m=>m.plan.go).sort((a,b)=>b.plan.cr-a.plan.cr||Math.abs(b.plan.score)-Math.abs(a.plan.score)),best=c[0];
+ const recent=n=>n&&Date.now()-n.t<6*36e5;
+ /* one sentence: why auto-trading is or isn't placing a trade right now */
+ let top;
+ if(D.month&&D.month.stopped)top=['stop','Auto-trading is stopped for the month','The app\'s trades are down 10% this month, so it switched itself off. Turn it back on if you want it to carry on.'];
+ else if(!on&&best)top=['go',`Ready: ${best.plan.dir>0?'BUY':'SELL'} ${best.name} · ${best.plan.conf} confidence`,D.live?'Tap Show to check it and place it yourself.':'Auto-trading is off, so the app alerted you instead. Tap Show to place it yourself.'];
+ else if(!on)top=['off',D.live?'You confirm every trade (live account)':'Auto-trading is off','The app watches every market and alerts you when a trade is worth taking.'];
+ else if(A.block)top=['stop','Auto-trading is not placing trades right now',A.block];
+ else if(PO&&D.po.open>=D.po.slots)top=['full',`All ${D.po.slots} Profit-only positions are running`,'A new one opens after one of them closes in profit, or at the next close time.'];
+ else if(!PO&&D.groups.length>=(A.maxOpen||D.settings.maxOpen))top=['full',`${D.groups.length} trades open, the most allowed`,'A new trade waits until one of them closes.'];
+ else if(best){const n=best.autoNote;top=recent(n)&&n.kind==='skip'?['stop',`Auto-trading skipped ${best.name}`,`${n.msg} It waits for a fresh signal before trying again.`]:['go',`Ready: ${best.plan.dir>0?'BUY':'SELL'} ${best.name} · ${best.plan.conf} confidence`,'Auto-trading places it on the next check (within a minute).']}
+ else top=['look','Looking for a trade','None of the markets qualifies yet. Below is what each one is waiting for.'];
+ const ic={go:'●',look:'◌',full:'■',stop:'❚❚',off:'○'}[top[0]];
+ const order={ready:0,wait:1,in:2,closed:3},rows=ms.slice().sort((a,b)=>order[kind(a.plan)]-order[kind(b.plan)]||Math.abs(b.plan.score)-Math.abs(a.plan.score));
+ const cnt={};for(const m of rows){const k=kind(m.plan);cnt[k]=(cnt[k]||0)+1}
+ const lab={ready:'ready',wait:'waiting',in:'in a trade',closed:'closed'};
+ const row=m=>{const p=m.plan,k=kind(p),n=m.autoNote;
+  const chip=k==='ready'?`<span class="badge ${p.dir>0?'up':'down'}">${p.dir>0?'BUY':'SELL'}</span>`:`<span class="sk sk-${k}">${k==='in'?'In a trade':k==='closed'?'Closed':'Waiting'}</span>`;
+  const what=k==='in'?'Trade open, managed by the app':k==='ready'?esc(p.sub||`${p.conf} confidence`):esc(p.action==='Wait'?'No setup yet':p.action.replace(/^Wait: /,''));
+  return `<button class="srow" data-go="${esc(m.sym)}"><span class="sn">${esc(m.name)}</span>${chip}<span class="sw2">${what}${p.need&&k!=='in'?`<br><span class="snd">Waiting for: ${esc(p.need)}</span>`:''}${recent(n)&&n.kind==='skip'?`<br><span class="snd warnc">Skipped ${esc(tdate(n.t))}: ${esc(n.msg)}</span>`:''}</span></button>`};
+ let open=true;try{open=localStorage.getItem('eio:stOpen')!=='0'}catch(e){}
+ h.innerHTML=`<div class="status st-${top[0]}"><div class="stop"><span class="sic" aria-hidden="true">${ic}</span><div><h2>${esc(top[1])}</h2><p>${esc(top[2])}</p></div>${best?`<button data-go="${esc(best.sym)}">Show ${esc(best.name)}</button>`:''}</div>
+ <details class="slist" id="stDrop" ${open?'open':''}><summary>What each market is waiting for <span class="mute small">${Object.entries(cnt).map(([k,v])=>`${v} ${lab[k]}`).join(' · ')}</span></summary>${rows.map(row).join('')}</details></div>`;
+ $('#stDrop').addEventListener('toggle',e=>{try{localStorage.setItem('eio:stOpen',e.target.open?'1':'0')}catch(x){}})}
 function renderTrades(){const g=D.groups,o=D.others||[];$('#tradesCard').hidden=!g.length&&!o.length;if(!g.length&&!o.length)return;
  $('#trades').innerHTML=g.map(x=>{const m=mk(x.sym)||{name:x.sym,unit:'units'},upl=(x.live||[]).reduce((a,t)=>a+t.upl,0),left=(x.live&&x.live.length)?x.live.reduce((a,t)=>a+Math.abs(t.units),0):x.units;
   const v=x.volume||{units:left,unit:m.unit};
