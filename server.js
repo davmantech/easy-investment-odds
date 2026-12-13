@@ -162,7 +162,7 @@ async function research(sym) {
   const snap = L ? `Last price ${core.fp(d.a.s.c[d.a.n - 1])}. Technical score ${Math.round(L.score)} on a -100 (strong sell) to +100 (strong buy) scale. RSI ${L.rsi.toFixed(0)}, ADX ${L.adx.toFixed(0)}. 2-day support ${core.fp(L.sup)}, resistance ${core.fp(L.res)}.` : 'No technical snapshot yet.';
   const prompt = `You are a commodities and currency market analyst preparing an intraday-to-3-day outlook for ${m.name} (${sym.replace('_', '/')}). The current time is ${new Date().toISOString()}.
 Use web search to find the LATEST news (last 48 hours) and the scheduled economic calendar for the next 3 days. Consider whichever apply: US dollar and Treasury real yields, interest-rate differentials and central-bank policy for both currencies of a forex pair, inflation and jobs data, geopolitical risk, central-bank gold buying and ETF flows, OPEC+ decisions, oil inventories, supply disruptions, China demand, speculative positioning and seasonal factors.
-Technical snapshot from the app: ${snap}
+Technical snapshot from Easy Odds: ${snap}
 Reply with ONLY a JSON object, no other text:
 {"bias":"bullish"|"bearish"|"neutral","confidence":0-100,"summary":"max 50 words, plain English for a beginner","drivers":["up to 5 short points"],"risks":["up to 3 things that would prove the bias wrong"],"events":[{"name":"","when_utc":"YYYY-MM-DD HH:MM","impact":"high"|"medium"|"low"}]}
 Be honest: use "neutral" and low confidence when the evidence is mixed.`;
@@ -190,7 +190,7 @@ async function placeTrade(sym, seenEntry, auto) {
     const p = core.decide(sym);
     if (!p || !p.go) throw new Error(p ? `Not placing: ${p.action}. ${p.sub}` : 'No current plan for this market');
     if (seenEntry && Math.abs(p.entry - seenEntry) > .3 * p.risk) throw new Error('The price has moved since you looked. Please review the new plan and tap again.');
-    if (core.groups().some(g => g.sym === sym)) throw new Error('The app already has a trade on this market. It only holds one of its own trades per market.');
+    if (core.groups().some(g => g.sym === sym)) throw new Error('Easy Odds already has a trade on this market. It only holds one of its own trades per market.');
     if (st.account && st.account.hedging === false && (st.others || []).some(t => t.sym === sym && Math.sign(t.units) === -p.dir)) throw new Error('Your OANDA account has hedging off, so this trade would close your own opposite trade on this market instead of opening a new one.');
     { const sb = core.sameBet(sym, p.dir); if (sb) throw new Error('A similar trade is already open, so this would double the same bet.'); }
     const PO = p.mode === 'profit' ? p.po : null;
@@ -231,7 +231,7 @@ async function manageTrades() {
   for (const t of st.others) if (t.sl == null && !st.lastAlert['nostop:' + t.id]) {
     st.lastAlert['nostop:' + t.id] = Date.now(); save();
     const m = core.meta(t.sym);
-    await notify(`No stop loss: ${t.units > 0 ? 'BUY' : 'SELL'} ${m.name}`, `A trade of ${Math.abs(t.units).toLocaleString('en-AU')} ${m.unit} was opened outside the app with no stop loss, so nothing limits how much it can lose. Its losses now count towards your daily limit. Close it in the app, or add a stop in OANDA.`, { sym: t.sym, kind: 'nostop', dir: -1 });
+    await notify(`No stop loss: ${t.units > 0 ? 'BUY' : 'SELL'} ${m.name}`, `A trade of ${Math.abs(t.units).toLocaleString('en-AU')} ${m.unit} was opened outside Easy Odds with no stop loss, so nothing limits how much it can lose. Its losses now count towards your daily limit. Close it in Easy Odds, or add a stop in OANDA.`, { sym: t.sym, kind: 'nostop', dir: -1 });
   }
   for (const g of core.groups()) {
     const m = core.meta(g.sym), alive = g.tradeIds.filter(id => openIds.has(id));
@@ -260,7 +260,7 @@ async function manageTrades() {
       const first = await broker.trade(g.tradeIds[0]);
       if (first.realizedPL > 0) {
         try { await broker.setStop(g.tradeIds[1], g.sym, g.entry); g.beMoved = true; save();
-          await notify(`Target 1 hit: ${m.name}`, `Banked ${core.money(first.realizedPL)} on the first half. The app moved the stop on the rest to your entry price, so it can no longer lose.`, { sym: g.sym, kind: 'tp1', dir: g.dir }); }
+          await notify(`Target 1 hit: ${m.name}`, `Banked ${core.money(first.realizedPL)} on the first half. Easy Odds moved the stop on the rest to your entry price, so it can no longer lose.`, { sym: g.sym, kind: 'tp1', dir: g.dir }); }
         catch (e) { noteErr('Move stop: ' + e.message); }
       }
     }
@@ -292,13 +292,13 @@ async function manageTrades() {
     }
     if (Date.now() - g.openedAt > 24 * 36e5 && st.openBySym?.[g.sym] !== false) { // keeps trying each check until it is closed (e.g. if the first try hit a closed market)
       await closeGroup(g, 'closed after 24 hours as planned');
-      if (!g.flags.time) { g.flags.time = 1; save(); await notify(`Closing ${m.name} after 24 hours`, 'It didn\'t reach the stop or the target in time, so the app closed it as planned.', { sym: g.sym, kind: 'time' }); }
+      if (!g.flags.time) { g.flags.time = 1; save(); await notify(`Closing ${m.name} after 24 hours`, 'It didn\'t reach the stop or the target in time, so Easy Odds closed it as planned.', { sym: g.sym, kind: 'time' }); }
     }
     const p = st.data[g.sym]?.plan;
     if (p && p.dir === -g.dir && p.cr >= 2 && !g.flags.flip) {
       g.flags.flip = 1; save();
       if (settings.autoTrade && g.auto) { await closeGroup(g, 'closed early because the market turned'); await notify(`Closed ${m.name} early`, 'The market turned against the trade, so auto-trading closed it.', { sym: g.sym, kind: 'flip' }); }
-      else await notify(`${m.name} has turned against your ${g.dir > 0 ? 'BUY' : 'SELL'}`, 'The app now sees a setup in the other direction. Open the app to close the trade early if you want to.', { sym: g.sym, kind: 'flip', dir: -g.dir });
+      else await notify(`${m.name} has turned against your ${g.dir > 0 ? 'BUY' : 'SELL'}`, 'Easy Odds now sees a setup in the other direction. Open Easy Odds to close the trade early if you want to.', { sym: g.sym, kind: 'flip', dir: -g.dir });
     }
   }
 }
@@ -348,7 +348,7 @@ async function poCheck() {
   if (list.length && st.account && total <= -st.account.balance * P.net / 100) { // safety net
     for (const g of list) await closeGroup(g, `safety net: Profit-only trades down ${P.net}% together`);
     st.po.pausedUntil = localMidnightAfter(Date.now()); save();
-    await notify('Profit-only safety net', `The Profit-only trades together lost ${core.money(-total)} (${P.net}% of your balance), so the app closed them all. The strategy rests until ${core.tloc(st.po.pausedUntil)}.`, { kind: 'kill' });
+    await notify('Profit-only safety net', `The Profit-only trades together lost ${core.money(-total)} (${P.net}% of your balance), so Easy Odds closed them all. The strategy rests until ${core.tloc(st.po.pausedUntil)}.`, { kind: 'kill' });
   }
 }
 // ---------- monthly loss limit: -6% halves trade sizes, -10% stops auto-trading until you switch it back on ----------
@@ -356,9 +356,9 @@ async function checkMonthly() {
   if (!st.account) return; const mk = localDay().slice(0, 7), M = st.month = st.month || {};
   if (M.key !== mk) { st.month = { key: mk, start: st.account.balance }; save(); return; }
   const pl = performance().month.pl + core.openLoss(), pct = pl / (M.start || st.account.balance) * 100; M.pct = pct;
-  if (pct <= -6 && !M.half) { M.half = true; save(); await notify('This month is down 6%', `The app's trades are down ${core.money(-pl)} this month, so every new trade is half size until next month.`, { kind: 'pause' }); }
+  if (pct <= -6 && !M.half) { M.half = true; save(); await notify('This month is down 6%', `Easy Odds' trades are down ${core.money(-pl)} this month, so every new trade is half size until next month.`, { kind: 'pause' }); }
   if (pct <= -10 && !M.stopped && !M.ack) { M.stopped = true; if (settings.autoTrade) settings.autoTrade = false; save();
-    await notify('Auto-trading stopped for the month', `The app's trades are down ${pct.toFixed(1)}% this month. Auto-trading is off until you switch it back on. Successful traders avoid double-digit losing months.`, { kind: 'kill' }); }
+    await notify('Auto-trading stopped for the month', `Easy Odds' trades are down ${pct.toFixed(1)}% this month. Auto-trading is off until you switch it back on. Successful traders avoid double-digit losing months.`, { kind: 'kill' }); }
   st.monthHalf = M.half ? mk : null;
 }
 // ---------- results per strategy; a strategy that loses over its last 30+ trades is paused ----------
@@ -388,7 +388,7 @@ function autoBlock(sym) {
   if (settings.strategy !== 'profit' && settings.maxPerDay && autoToday() >= settings.maxPerDay) return `Already placed ${settings.maxPerDay} automatic trades today (your daily maximum).`;
   if (settings.goodSessions && settings.strategy !== 'profit') { // Profit-only uses its own time-of-day check from its replay
     const s = core.sessionOf(Date.now()), r = (st.data[sym]?.pat?.sessions || []).find(x => x.k === s);
-    if (r && r.n >= 5 && r.avg < 0) return `Signals on ${core.meta(sym).name} have lost money during the ${s} session lately, so the app waits for a better session.`;
+    if (r && r.n >= 5 && r.avg < 0) return `Signals on ${core.meta(sym).name} have lost money during the ${s} session lately, so Easy Odds waits for a better session.`;
   }
   return null;
 }
@@ -458,7 +458,7 @@ async function payYourself(now) {
   if (st.sweep && st.sweep.week === wk) return;
   const s = stats(closedIn('week', wk)), amt = s.pl > 0 ? Math.floor(s.pl * settings.sweepPct / 100) : 0;
   st.sweep = { week: wk, pl: s.pl, amount: amt, at: now }; save();
-  if (amt > 0) await notify(`Pay yourself: withdraw ${core.money(amt)}`, `Last week's trading profit was +${core.money(s.pl)}. Your rule is to withdraw ${settings.sweepPct}%, which is ${core.money(amt)}. Tap to open OANDA and request the withdrawal; the app records it automatically.`, { kind: 'sweep', url: 'https://hub.oanda.com/', dir: 1 });
+  if (amt > 0) await notify(`Pay yourself: withdraw ${core.money(amt)}`, `Last week's trading profit was +${core.money(s.pl)}. Your rule is to withdraw ${settings.sweepPct}%, which is ${core.money(amt)}. Tap to open OANDA and request the withdrawal; Easy Odds records it automatically.`, { kind: 'sweep', url: 'https://hub.oanda.com/', dir: 1 });
   else await notify('No withdrawal this week', `Last week's trading result was ${s.pl >= 0 ? '+' : ''}${core.money(s.pl)}, so there is no profit to withdraw. Your rule will check again next Monday.`, { kind: 'sweep', silent: true });
 }
 async function dailySummary() {
@@ -533,7 +533,7 @@ async function tick(force) {
           const blocked = settings.autoTrade && !LIVE ? autoBlock(sym) : null;
           if (settings.autoTrade && !LIVE && !blocked) { try { await placeTrade(sym, null, true); autoNote(sym, 'placed', 'Placed by auto-trading'); } catch (e) { autoNote(sym, 'skip', e.message); await notify(`Auto-trade skipped: ${m.name}`, e.message, { sym, kind: 'skip', silent: true }); } }
           else if (blocked) { autoNote(sym, 'skip', blocked); await notify(`Skipped: ${p.dir > 0 ? 'BUY' : 'SELL'} ${m.name}`, `${blocked} No trade placed.`, { sym, kind: 'skip', silent: true }); }
-          else { if (!LIVE) autoNote(sym, 'alert', 'Auto-trading is off, so the app sent you an alert instead'); await notify(`${p.dir > 0 ? 'BUY' : 'SELL'} ${m.name} now · ${p.conf} confidence`, `${p.why.slice(0, 2).join('. ')}. Open the app and tap "Place this trade" — it sets the stop and targets for you.`, { sym, kind: 'signal', dir: p.dir }); }
+          else { if (!LIVE) autoNote(sym, 'alert', 'Auto-trading is off, so Easy Odds sent you an alert instead'); await notify(`${p.dir > 0 ? 'BUY' : 'SELL'} ${m.name} now · ${p.conf} confidence`, `${p.why.slice(0, 2).join('. ')}. Open Easy Odds and tap "Place this trade" — it sets the stop and targets for you.`, { sym, kind: 'signal', dir: p.dir }); }
         }
     });
     await phase('Daily checks', async () => { strategyStats(); await checkMonthly(); await checkLossPause(); await checkTargets(); applyTargetMode(); for (const sym of settings.watch) core.decide(sym); await dailySummary(); });
@@ -544,9 +544,9 @@ async function tick(force) {
 }
 // tell the phone when OANDA can't be reached for more than 5 minutes, and when it's back
 async function watchOutage(ok) {
-  if (ok) { if (st.outAlerted) await notify('Connected to OANDA again', 'The app is managing your trades again.', { kind: 'info' }); st.outSince = 0; st.outAlerted = false; return; }
+  if (ok) { if (st.outAlerted) await notify('Connected to OANDA again', 'Easy Odds is managing your trades again.', { kind: 'info' }); st.outSince = 0; st.outAlerted = false; return; }
   st.outSince = st.outSince || Date.now();
-  if (!st.outAlerted && Date.now() - st.outSince > 5 * 6e4) { st.outAlerted = true; await notify("Can't reach OANDA", 'For more than 5 minutes the app could not read your account or trades. Stops and profit locks already set at OANDA still protect your trades. The app keeps retrying.', { kind: 'pause' }); }
+  if (!st.outAlerted && Date.now() - st.outSince > 5 * 6e4) { st.outAlerted = true; await notify("Can't reach OANDA", 'For more than 5 minutes Easy Odds could not read your account or trades. Stops and profit locks already set at OANDA still protect your trades. Easy Odds keeps retrying.', { kind: 'pause' }); }
 }
 
 // ---------- state for the app ----------
@@ -640,7 +640,7 @@ const server = http.createServer(async (req, res) => {
       if (p === '/api/trade') { const g = await placeTrade(String(b.sym), +b.entry || null, false); for (const x of settings.watch) core.decide(x); await tick(); return send(res, 200, { ok: true, group: g }); }
       if (p === '/api/close') { const g = st.groups.find(x => x.id === b.id && !x.closed); if (!g) return send(res, 404, { error: 'Trade not found' }); await closeGroup(g, 'you closed it'); await tick(); return send(res, 200, { ok: true }); }
       if (p === '/api/close-outside') { const t = (st.others || []).find(x => x.id === String(b.id)); if (!t) return send(res, 404, { error: 'Trade not found' }); await broker.closeTrade(t.id); await tick(); return send(res, 200, { ok: true }); }
-      if (p === '/api/close-all') { for (const g of core.groups()) await closeGroup(g, 'emergency stop'); for (const t of st.others || []) { try { await broker.closeTrade(t.id); } catch (e) { if (e.status !== 404) noteErr('Close ' + t.id + ': ' + e.message); } } settings.autoTrade = false; save(); await notify('Emergency stop', 'All open trades were closed (including any opened outside the app) and auto-trading was switched off.', { kind: 'kill' }); await tick(); return send(res, 200, { ok: true }); }
+      if (p === '/api/close-all') { for (const g of core.groups()) await closeGroup(g, 'emergency stop'); for (const t of st.others || []) { try { await broker.closeTrade(t.id); } catch (e) { if (e.status !== 404) noteErr('Close ' + t.id + ': ' + e.message); } } settings.autoTrade = false; save(); await notify('Emergency stop', 'All open trades were closed (including any opened outside Easy Odds) and auto-trading was switched off.', { kind: 'kill' }); await tick(); return send(res, 200, { ok: true }); }
       if (p === '/api/refresh') { await tick(true); return send(res, 200, { ok: true }); }
       if (p === '/api/research') { await research(String(b.sym)); core.decide(String(b.sym)); return send(res, 200, { ok: true }); }
       if (p === '/api/po') {
