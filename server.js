@@ -380,7 +380,7 @@ function localMidnightAfter(t) { // next midnight in the user's time zone (15-mi
 }
 const isToday = t => t && new Date(t).toLocaleDateString('en-CA', { timeZone: settings.tz }) === localDay();
 const autoToday = () => st.groups.filter(g => g.auto && isToday(g.openedAt)).length;
-function lossStreak() { let n = 0; for (const g of st.groups.filter(g => g.closed && isToday(g.closedAt) && g.how !== 'closed until the next trading period').sort((a, b) => b.closedAt - a.closedAt)) { if (g.pl < 0) n++; else break; } return n; }
+function lossStreak() { let n = 0; for (const g of st.groups.filter(g => g.closed && isToday(g.closedAt)).sort((a, b) => b.closedAt - a.closedAt)) { if (g.pl < 0) n++; else break; } return n; }
 function autoNote(sym, kind, msg) { (st.autoNote = st.autoNote || {})[sym] = { t: Date.now(), kind, msg, dir: st.data[sym]?.plan?.dir || 0 }; }
 function nextPeriod() { return core.nextPeriodStart('EUR_USD'); } // when markets reopen after the next daily close (or the weekend)
 function autoBlock(sym) {

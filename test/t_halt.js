@@ -5,6 +5,7 @@ const T=require('./lib.js');const {check,ctl,api,state,tick,at}=T;let CLK=0;cons
  await T.settings({watch:['EUR_USD','GBP_USD','XAU_USD'],goodSessions:false,autoTrade:true,maxOpen:3,risk:.5});await api('/api/mode',{mode:'medium'});
  await ctl({cmd:'force',sym:'EUR_USD',score:90});await ctl({cmd:'force',sym:'XAU_USD',score:-90});await adv();await tick();await adv();await tick();let s=await state();
  check(s.groups.length===2,'two trades opened',s.groups.map(g=>g.sym).join(','));
+ for(const g of s.groups)await ctl({cmd:'price',sym:g.sym,p:g.entry*(1+g.dir*.002)});await adv(1);await tick(); // close in profit, so the losses-in-a-row pause (unchanged) doesn't come into it
  const r=await api('/api/close-pause',{});s=await state();
  check(s.groups.length===0&&s.history.filter(h=>/next trading period/.test(h.how||'')).length===2,'all trades closed',s.history.map(h=>h.how).join(' | '));
  const lt=new Date(r.until).toLocaleString('en-AU',{timeZone:'Australia/Adelaide',weekday:'short',hour:'numeric',minute:'2-digit'});
