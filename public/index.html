@@ -117,7 +117,7 @@ header{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;justify-cont
  <section class="autobar modebar" id="modebar"></section>
  <section class="autobar" id="autobar"></section>
  <section class="hero" id="hero" aria-live="polite"></section>
- <section class="card" id="tradesCard" hidden><div class="row" style="justify-content:space-between;margin-bottom:10px"><h3 style="margin:0">Your open trades</h3><button class="danger" id="bKill">Emergency stop: close everything</button></div><div class="trades" id="trades"></div></section>
+ <section class="card" id="tradesCard" hidden><div class="row" style="justify-content:space-between;margin-bottom:10px"><h3 style="margin:0">Your open trades</h3><span class="killrow"><button id="bHalt">Close all until next trading period</button><button class="danger" id="bKill">Emergency stop: close everything</button></span></div><div class="trades" id="trades"></div></section>
 </div>
 
 <style>
@@ -143,7 +143,7 @@ main{display:grid;grid-template-columns:330px minmax(0,1fr);gap:16px;padding:0 m
 .newsline{margin-top:12px;padding:10px 12px;border-radius:10px;background:var(--bg);font-size:14px}
 .flag{border-left:4px solid var(--warn);padding:8px 12px;background:var(--bg);border-radius:0 8px 8px 0;margin-top:10px;font-weight:600}
 .bigbtn{min-height:56px;font-size:18px;padding:0 26px}
-.tfs{display:flex;gap:5px;flex-wrap:wrap}.fullbtn{margin-left:4px;white-space:nowrap}
+.tfs{display:flex;gap:5px;flex-wrap:wrap}.killrow{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}.fullbtn{margin-left:4px;white-space:nowrap}
 .chartbox{display:flex;flex-direction:column;gap:16px}
 body.chartfull{overflow:hidden}body.chartfull .tabs{display:none!important}
 body.chartfull #chartBox{position:fixed;inset:0;z-index:60;background:var(--bg);gap:8px;padding:calc(8px + env(safe-area-inset-top)) max(10px,env(safe-area-inset-right)) calc(8px + env(safe-area-inset-bottom)) max(10px,env(safe-area-inset-left))}
@@ -359,7 +359,7 @@ function renderTop(){const a=D.account;
  $('#lockBanner').hidden=!(a&&a.locked);$('#lockBanner').textContent='Daily loss limit reached. Easy Odds has stopped opening trades until tomorrow — that rule protects your account.';
  const er=D.errors&&D.errors[0];$('#errBanner').hidden=!(er&&Date.now()-er.t<10*6e4);if(er)$('#errBanner').textContent='Problem: '+er.msg;
  if(!D.push)$('#bPush').hidden=true}
-function autoLine(){const a=D.auto;if(!a||!a.on)return '';if(a.pausedUntil)return `<p class="warn" style="opacity:1">Auto-trading paused until ${esc(tloc(a.pausedUntil))} after losses in a row.</p>`;return D.po&&D.po.on?`<p>Auto-trading on · Profit-only: ${D.po.open} of ${D.po.slots} positions running</p>`:`<p>Auto-trading on · ${a.today} of ${D.settings.maxPerDay} automatic trades used today</p>`}
+function autoLine(){const a=D.auto;if(!a||!a.on)return '';if(a.haltUntil)return `<p class="warn" style="opacity:1">Auto-trading paused until ${esc(tloc(a.haltUntil))}, the start of the next trading period (you closed all trades). It restarts by itself.</p>`;if(a.pausedUntil)return `<p class="warn" style="opacity:1">Auto-trading paused until ${esc(tloc(a.pausedUntil))} after losses in a row.</p>`;return D.po&&D.po.on?`<p>Auto-trading on · Profit-only: ${D.po.open} of ${D.po.slots} positions running</p>`:`<p>Auto-trading on · ${a.today} of ${D.settings.maxPerDay} automatic trades used today</p>`}
 const MODE_TXT={low:'Smallest trades (0.5% risk), one trade at a time, high-confidence setups only, stops for the day at −1.5%',medium:'1% risk per trade, up to 2 trades, medium and high confidence, stops for the day at −3%',high:'1% risk per trade, up to 3 trades, rebound trades on, stops for the day at −5%. Bigger swings both ways',custom:'You have changed individual safety settings. Pick a mode to go back to a preset',profit:''};
 function poText(){const P=D.po||EIOCore.poOf(D.settings);return `Practice only. No normal stop loss. Each trade commits ${P.margin}% of the balance, locks +${P.lock}% once reached, then trails ${P.trail}% behind the best profit (no fixed take-profit), and winners close at ${EIOCore.poTimes(P,D.po&&D.po.rollLabel)} (at midnight only those still below the +${P.lock}% lock; trades past the lock keep trailing); after the morning close, new trades wait for the next trading period. Up to ${P.slots} positions; a new one opens only after a profit. Safety net: all closed if together down ${P.net}% of the balance`}
 function renderMode(){if(document.activeElement&&document.activeElement.id==='poLock')return; // don't disturb typing
@@ -616,6 +616,8 @@ $('#cNo').onclick=()=>{$('#mConfirm').hidden=true};
 $('#cYes').onclick=async()=>{const b=$('#cYes');b.disabled=true;b.textContent='Placing…';
  try{await api('/api/trade',{sym:st.sel,entry:+b.dataset.entry});$('#mConfirm').hidden=true;say('Trade placed. Easy Odds is now managing it for you.');await load()}
  catch(e){$('#cErr').textContent=e.message;b.disabled=false}finally{b.textContent='Yes, place it'}};
+$('#bHalt').onclick=async()=>{const b=$('#bHalt'),until=D.auto&&D.auto.nextPeriod;if(!b.dataset.armed){b.dataset.armed=1;b.textContent=`Tap again: close ALL trades and pause until ${until?tloc(until):'the next trading period'}`;setTimeout(()=>{delete b.dataset.armed;b.textContent='Close all until next trading period'},5000);return}
+ delete b.dataset.armed;b.textContent='Close all until next trading period';try{const r=await api('/api/close-pause',{});say(`All trades closed. Auto-trading restarts by itself ${r.until?tloc(r.until):'at the next trading period'}.`);await load()}catch(e){say(e.message)}};
 $('#bKill').onclick=async()=>{if(!$('#bKill').dataset.armed){$('#bKill').dataset.armed=1;$('#bKill').textContent='Tap again to close ALL trades (including OANDA ones)';setTimeout(()=>{delete $('#bKill').dataset.armed;$('#bKill').textContent='Emergency stop: close everything'},5000);return}
  try{await api('/api/close-all',{});say('All trades closed and auto-trading switched off.');await load()}catch(e){say(e.message)}};
 document.addEventListener('click',async e=>{
@@ -645,7 +647,7 @@ $('#bSet').onclick=()=>{const s=D.settings;$('#sRisk').value=s.risk;$('#sDay').v
  const cur=D.account?D.account.currency:'AUD';for(const [id,t] of [['#sTD','Daily'],['#sTW','Weekly'],['#sTM','Monthly']])$(id).previousSibling.textContent=`${t} profit target (${cur})`;$('#sPerDay').value=s.maxPerDay;$('#sPause').value=String(s.lossPause);$('#sGood').checked=s.goodSessions;
  $('#sSum').innerHTML='<option value="-1">Off</option>'+Array.from({length:24},(_,h)=>`<option value="${h}">${String(h).padStart(2,'0')}:00</option>`).join('');$('#sSum').value=String(s.summaryHour);
  for(const g of document.querySelectorAll('#mSet .grp'))g.open=false;setTimeout(groupSummaries,0);
- $('#sPaused').innerHTML=D.auto&&D.auto.pausedUntil?`Auto-trading is paused until ${esc(tloc(D.auto.pausedUntil))}. <button id="sResume" type="button" style="min-height:34px">Restart it now</button>`:'';
+ $('#sPaused').innerHTML=D.auto&&D.auto.haltUntil?`Auto-trading is paused until ${esc(tloc(D.auto.haltUntil))} (next trading period). <button id="sResume" type="button" style="min-height:34px">Restart it now</button>`:D.auto&&D.auto.pausedUntil?`Auto-trading is paused until ${esc(tloc(D.auto.pausedUntil))}. <button id="sResume" type="button" style="min-height:34px">Restart it now</button>`:'';
  $('#sWatch').innerHTML=D.known.map(k=>`<label><input type="checkbox" value="${esc(k.sym)}" ${s.watch.includes(k.sym)?'checked':''}>${esc(k.name)}</label>`).join('');$('#mSet').hidden=false};
 $('#sNo').onclick=()=>{$('#mSet').hidden=true};
 function riskWarning(){const r=+$('#sRisk').value||0,n=+$('#sMax').value||1,dl=+$('#sDay').value||0,w=$('#riskWarn');const dlNote=dl&&dl<r?` Your daily loss limit (${dl}%) is smaller than one trade's risk, so a single loss will go past it; set it to at least ${r}%.`:'';if(r<=2){w.hidden=!dlNote;w.innerHTML=dlNote.trim();return}

@@ -31,12 +31,12 @@ const st = { data: {}, ai: saved.ai || {}, groups: saved.groups || [], alerts: s
   cash: saved.cash || [], lastTxn: saved.lastTxn ?? null, dayStartAt: saved.dayStartAt || 0,
   sweep: saved.sweep || null,
   spreadSeen: saved.spreadSeen || {},
-  po: saved.po || null, month: saved.month || {}, manual: saved.manual || [], others: saved.others || [], subs: saved.subs || [], targetsHit: saved.targetsHit || {}, pausedUntil: saved.pausedUntil || 0, summaryDay: saved.summaryDay || null, dayKey: saved.dayKey || null, dayStart: saved.dayStart ?? null, account: null, fxUSD: null, lastUpdate: 0, lastBars: 0, errors: [] };
+  po: saved.po || null, month: saved.month || {}, manual: saved.manual || [], others: saved.others || [], subs: saved.subs || [], targetsHit: saved.targetsHit || {}, pausedUntil: saved.pausedUntil || 0, haltUntil: saved.haltUntil || 0, summaryDay: saved.summaryDay || null, dayKey: saved.dayKey || null, dayStart: saved.dayStart ?? null, account: null, fxUSD: null, lastUpdate: 0, lastBars: 0, errors: [] };
 const secret = saved.secret || crypto.randomBytes(32).toString('hex');
 let vapid = saved.vapid || null;
 if (webpush) { if (!vapid) vapid = webpush.generateVAPIDKeys(); webpush.setVapidDetails('mailto:' + (process.env.CONTACT_EMAIL || 'owner@example.com'), vapid.publicKey, vapid.privateKey); }
 let saveT = null, saveDue = 0;
-function snapshot() { const o = { po: st.po, month: st.month, manual: st.manual, others: st.others, spreadSeen: st.spreadSeen, sweep: st.sweep, acctKey: ACCT_KEY, cash: st.cash.slice(-500), lastTxn: st.lastTxn, dayStartAt: st.dayStartAt, targetsHit: st.targetsHit, settings, pausedUntil: st.pausedUntil, summaryDay: st.summaryDay, ai: st.ai, groups: st.groups.slice(-200), alerts: st.alerts.slice(0, 100), last: st.last, lastAlert: st.lastAlert, subs: st.subs, dayKey: st.dayKey, dayStart: st.dayStart, secret, vapid }; return o; }
+function snapshot() { const o = { haltUntil: st.haltUntil, po: st.po, month: st.month, manual: st.manual, others: st.others, spreadSeen: st.spreadSeen, sweep: st.sweep, acctKey: ACCT_KEY, cash: st.cash.slice(-500), lastTxn: st.lastTxn, dayStartAt: st.dayStartAt, targetsHit: st.targetsHit, settings, pausedUntil: st.pausedUntil, summaryDay: st.summaryDay, ai: st.ai, groups: st.groups.slice(-200), alerts: st.alerts.slice(0, 100), last: st.last, lastAlert: st.lastAlert, subs: st.subs, dayKey: st.dayKey, dayStart: st.dayStart, secret, vapid }; return o; }
 function writeNow() { clearTimeout(saveT); saveT = null; saveDue = 0; const o = snapshot(); fs.writeFile(FILE + '.tmp', JSON.stringify(o), e => { if (!e) fs.rename(FILE + '.tmp', FILE, () => {}); }); }
 // batch saves for 0.3 s, but never hold one back longer than 2 s while the app is busy
 function save() { const now = Date.now(); if (!saveDue) saveDue = now + 2000; clearTimeout(saveT); if (now >= saveDue) return writeNow(); saveT = setTimeout(writeNow, Math.min(300, saveDue - now)); }
@@ -352,6 +352,7 @@ async function poCheck() {
   }
 }
 // ---------- monthly loss limit: -6% halves trade sizes, -10% stops auto-trading until you switch it back on ----------
+async function checkHalt() { if (st.haltUntil && Date.now() >= st.haltUntil) { st.haltUntil = 0; save(); if (settings.autoTrade && !LIVE) await notify('New trading period: auto-trading restarted', 'The pause after you closed all trades has ended. Easy Odds is looking for trades again.', { kind: 'info', silent: true }); } }
 async function checkMonthly() {
   if (!st.account) return; const mk = localDay().slice(0, 7), M = st.month = st.month || {};
   if (M.key !== mk) { st.month = { key: mk, start: st.account.balance }; save(); return; }
@@ -379,9 +380,11 @@ function localMidnightAfter(t) { // next midnight in the user's time zone (15-mi
 }
 const isToday = t => t && new Date(t).toLocaleDateString('en-CA', { timeZone: settings.tz }) === localDay();
 const autoToday = () => st.groups.filter(g => g.auto && isToday(g.openedAt)).length;
-function lossStreak() { let n = 0; for (const g of st.groups.filter(g => g.closed && isToday(g.closedAt)).sort((a, b) => b.closedAt - a.closedAt)) { if (g.pl < 0) n++; else break; } return n; }
+function lossStreak() { let n = 0; for (const g of st.groups.filter(g => g.closed && isToday(g.closedAt) && g.how !== 'closed until the next trading period').sort((a, b) => b.closedAt - a.closedAt)) { if (g.pl < 0) n++; else break; } return n; }
 function autoNote(sym, kind, msg) { (st.autoNote = st.autoNote || {})[sym] = { t: Date.now(), kind, msg, dir: st.data[sym]?.plan?.dir || 0 }; }
+function nextPeriod() { return core.nextPeriodStart('EUR_USD'); } // when markets reopen after the next daily close (or the weekend)
 function autoBlock(sym) {
+  if (Date.now() < (st.haltUntil || 0)) return `Paused until the next trading period (${core.tloc(st.haltUntil)}): you closed all trades. It restarts by itself then.`;
   const tp = targetPause(); if (tp) return `The ${tp === 'day' ? 'daily' : tp === 'week' ? 'weekly' : 'monthly'} profit target is reached, so auto-trading is resting for the rest of ${PERIOD[tp]} to keep the profit.`;
   if (settings.strategy === 'profit') { if (st.po && st.po.pausedUntil > Date.now()) return `Profit-only is resting until ${core.tloc(st.po.pausedUntil)} after the safety net closed its trades.`; }
   else if (Date.now() < st.pausedUntil) return `Auto-trading is paused until ${core.tloc(st.pausedUntil)} after ${settings.lossPause} losses in a row.`;
@@ -536,7 +539,7 @@ async function tick(force) {
           else { if (!LIVE) autoNote(sym, 'alert', 'Auto-trading is off, so Easy Odds sent you an alert instead'); await notify(`${p.dir > 0 ? 'BUY' : 'SELL'} ${m.name} now · ${p.conf} confidence`, `${p.why.slice(0, 2).join('. ')}. Open Easy Odds and tap "Place this trade" — it sets the stop and targets for you.`, { sym, kind: 'signal', dir: p.dir }); }
         }
     });
-    await phase('Daily checks', async () => { strategyStats(); await checkMonthly(); await checkLossPause(); await checkTargets(); applyTargetMode(); for (const sym of settings.watch) core.decide(sym); await dailySummary(); });
+    await phase('Daily checks', async () => { strategyStats(); await checkHalt(); await checkMonthly(); await checkLossPause(); await checkTargets(); applyTargetMode(); for (const sym of settings.watch) core.decide(sym); await dailySummary(); });
     await watchOutage(acctOk && tradesOk);
     if (acctOk && tradesOk) st.lastUpdate = Date.now(); save();
   } catch (e) { noteErr(e.message); }
@@ -583,7 +586,7 @@ function stateJSON() {
       factors: a && a.last ? a.last.factors : null, pat: d.pat || null, ai: st.ai[sym] || null, chart: chartFor(sym) };
   });
   const acct = st.account ? { ...st.account, dayPL: core.todayPL(), locked: core.locked(), limitLeft: core.dayRoom(), openLoss: core.openLoss() } : null;
-  const auto = { block: settings.autoTrade && !LIVE ? autoBlock('') : null, maxOpen: settings.maxOpen, on: settings.autoTrade && !LIVE, today: autoToday(), pausedUntil: st.pausedUntil > Date.now() ? st.pausedUntil : 0, streak: lossStreak(), targetRest: targetPause(), reduced: settings.afterTarget !== 'stop' && settings.afterTarget !== 'continue' ? targetReached() : null };
+  const auto = { haltUntil: st.haltUntil > Date.now() ? st.haltUntil : 0, nextPeriod: nextPeriod(), block: settings.autoTrade && !LIVE ? autoBlock('') : null, maxOpen: settings.maxOpen, on: settings.autoTrade && !LIVE, today: autoToday(), pausedUntil: st.pausedUntil > Date.now() ? st.pausedUntil : 0, streak: lossStreak(), targetRest: targetPause(), reduced: settings.afterTarget !== 'stop' && settings.afterTarget !== 'continue' ? targetReached() : null };
   const wkNow = weekOf(Date.now()), lastWk = weekOf(Date.now() - 7 * 864e5), sw = stats(closedIn('week', wkNow));
   const sweep = { on: settings.sweepOn, pct: settings.sweepPct, last: st.sweep, thisWeekPL: sw.pl, projected: sw.pl > 0 ? Math.floor(sw.pl * settings.sweepPct / 100) : 0,
     withdrawnSince: st.sweep ? st.cash.filter(c => c.amount < 0 && c.t >= st.sweep.at).reduce((a, c) => a - c.amount, 0) : 0, lastWeekKey: lastWk };
@@ -640,6 +643,7 @@ const server = http.createServer(async (req, res) => {
       if (p === '/api/trade') { const g = await placeTrade(String(b.sym), +b.entry || null, false); for (const x of settings.watch) core.decide(x); await tick(); return send(res, 200, { ok: true, group: g }); }
       if (p === '/api/close') { const g = st.groups.find(x => x.id === b.id && !x.closed); if (!g) return send(res, 404, { error: 'Trade not found' }); await closeGroup(g, 'you closed it'); await tick(); return send(res, 200, { ok: true }); }
       if (p === '/api/close-outside') { const t = (st.others || []).find(x => x.id === String(b.id)); if (!t) return send(res, 404, { error: 'Trade not found' }); await broker.closeTrade(t.id); await tick(); return send(res, 200, { ok: true }); }
+      if (p === '/api/close-pause') { const until = nextPeriod(); for (const g of core.groups()) await closeGroup(g, 'closed until the next trading period'); for (const t of st.others || []) { try { await broker.closeTrade(t.id); } catch (e) { if (e.status !== 404) noteErr('Close ' + t.id + ': ' + e.message); } } st.haltUntil = until; save(); await notify('All trades closed until the next trading period', `All open trades were closed (including any opened outside Easy Odds). Auto-trading is paused until ${core.tloc(until)}, when the next trading period starts, and then restarts by itself.`, { kind: 'kill' }); await tick(); return send(res, 200, { ok: true, until }); }
       if (p === '/api/close-all') { for (const g of core.groups()) await closeGroup(g, 'emergency stop'); for (const t of st.others || []) { try { await broker.closeTrade(t.id); } catch (e) { if (e.status !== 404) noteErr('Close ' + t.id + ': ' + e.message); } } settings.autoTrade = false; save(); await notify('Emergency stop', 'All open trades were closed (including any opened outside Easy Odds) and auto-trading was switched off.', { kind: 'kill' }); await tick(); return send(res, 200, { ok: true }); }
       if (p === '/api/refresh') { await tick(true); return send(res, 200, { ok: true }); }
       if (p === '/api/research') { await research(String(b.sym)); core.decide(String(b.sym)); return send(res, 200, { ok: true }); }
@@ -671,7 +675,7 @@ const server = http.createServer(async (req, res) => {
         if (b.sweepOn !== undefined) settings.sweepOn = !!b.sweepOn; settings.sweepPct = Math.round(num(b.sweepPct, 5, 100, settings.sweepPct));
         if (['continue', 'halfTP', 'halfBoth'].includes(b.afterTarget)) settings.afterTarget = b.afterTarget; if (b.weeklyReport !== undefined) settings.weeklyReport = !!b.weeklyReport; if (b.monthlyReport !== undefined) settings.monthlyReport = !!b.monthlyReport;
         settings.goodSessions = b.goodSessions !== undefined ? !!b.goodSessions : settings.goodSessions; settings.summaryHour = Math.round(num(b.summaryHour, -1, 23, settings.summaryHour));
-        if (b.resume) st.pausedUntil = 0;
+        if (b.resume) { st.pausedUntil = 0; st.haltUntil = 0; }
         if (Array.isArray(b.watch)) { const w = [...new Set(b.watch.map(String).filter(s => EIOCore.KNOWN[s]))].slice(0, 10); if (w.length) settings.watch = w; }
         if (typeof b.tz === 'string' && b.tz.length < 60) { try { new Intl.DateTimeFormat('en', { timeZone: b.tz }); settings.tz = b.tz; } catch (e) {} }
         save(); tick(true); return send(res, 200, { ok: true, settings });

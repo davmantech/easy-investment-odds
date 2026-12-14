@@ -56,4 +56,7 @@ r=sim([99.5,99.4,101,102,101.4]);ok(r.early&&r.early.buy&&r.recent&&r.early.n==n
 r=sim([100.1,100.15,100.2,100.15,100.1],{cutAt:64});ok(r.n===1&&r.avg>0&&r.avg<10,'replay: at midnight a small profit (below the lock) is banked ('+r.avg.toFixed(1)+'%)');
 r=sim([100.6,101.2,101.1,101.15,101.05,100.5],{cutAt:64});ok(r.n===1&&Math.abs(r.avg-10)<1e-9,'replay: at midnight a trade past the profit lock keeps running and later closes on its lock (+'+r.avg.toFixed(1)+'%)');
 r=sim([100.6,101.2,101.1,101.15,101.05,100.5],{cutAt:64,cutKind:'morning'});ok(r.n===1&&r.avg>10,'replay: the morning close still banks it ('+r.avg.toFixed(1)+'%)');
+{ const lab=t=>new Date(t).toLocaleString('en-AU',{timeZone:'Australia/Adelaide',weekday:'short',hour:'numeric',minute:'2-digit'});
+ for(const [when,t,want] of [['Tue 10:00 am',Date.UTC(2026,11,14,23,30),'Wed 8:35 am'],['Tue 6:40 am',Date.UTC(2026,11,14,20,10),'Tue 8:35 am'],['Sat 9:00 am',Date.UTC(2026,11,18,22,30),'Mon 8:35 am'],['Fri 11:00 pm',Date.UTC(2026,11,18,12,30),'Mon 8:35 am']]){
+  const C=EIOCore({S:()=>({...set,tz:'Australia/Adelaide'}),st:{groups:[],data:{},openBySym:{}},now:()=>t});ok(lab(C.nextPeriodStart('EUR_USD'))===want,`next trading period from ${when}: ${lab(C.nextPeriodStart('EUR_USD'))} (want ${want})`)}}
 console.log(`unit3: ${pass} passed, ${fail} failed`);
