@@ -579,7 +579,7 @@ function stateJSON() {
     let price = null, chg = null; if (a) { const c = a.s.c, n = a.n; price = d.px || c[n - 1]; chg = (price / c[Math.max(0, n - 96)] - 1) * 100; }
     const sOpen = (MOCK && !process.env.MOCK_CLOSED) || (core.marketOpen(null, sym) && !(st.tradeable && st.tradeable[sym] === false));
     return { open: sOpen, opensLabel: sOpen ? null : core.openLabel(core.nextOpen(null, sym)), sym, name: m.name, unit: m.unit, fx: m.fx, price, chg, err: d.err || null, ts: d.ts || null, spread: d.spread,
-      plan: p || null, tap: p && p.go ? core.tapText(p) : null, autoNote: (st.autoNote || {})[sym] || null,
+      reopenAt: p && p.action === 'Market closed' ? core.nextOpen(null, sym) : null, plan: p || null, tap: p && p.go ? core.tapText(p) : null, autoNote: (st.autoNote || {})[sym] || null,
       bt: a ? { n: a.bt.n, winRate: a.bt.winRate, avgR: a.bt.avgR, pf: isFinite(a.bt.pf) ? a.bt.pf : 99, maxDD: a.bt.maxDD, days: a.bt.days } : null,
       pot: a && a.po ? { n: a.po.n, wins: a.po.wins, avg: a.po.avg, locks: a.po.locks, disasters: a.po.disasters, stuck: a.po.stuck, medHours: a.po.medHours, overnight: a.po.overnight, worstDip: a.po.worstDip, days: a.po.days, byHour: a.po.byHour.map(h => ({ n: h.n, wins: h.wins, avg: h.avg })), rev: a.po.byKind.reversal } : null, obos: a ? a.obos : null, htf: a ? a.htf : null, vol: a && a.vol ? { ratio: a.vol.ratio } : null,
       rbt: a && a.reb ? { n: a.reb.bt.n, winRate: a.reb.bt.winRate, avgR: a.reb.bt.avgR, pf: isFinite(a.reb.bt.pf) ? a.reb.bt.pf : 99, maxDD: a.reb.bt.maxDD, days: a.reb.bt.days } : null,

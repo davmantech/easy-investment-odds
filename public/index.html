@@ -455,7 +455,7 @@ function renderWatch(){$('#watch').innerHTML=D.markets.map(x=>{const p=x.plan,bt
  const badge=p?(p.go?`<span class="badge ${p.dir>0?'up':'down'}">${p.dir>0?'BUY':'SELL'} · ${esc(p.conf)}</span>`:'<span class="badge">WAIT</span>'):'';
  return `<button class="wc" data-sym="${esc(x.sym)}" aria-pressed="${x.sym===st.sel}"><div class="top"><span class="nm">${esc(x.name)}</span><span class="px num">${x.price!=null?fp(x.price):'–'}</span></div>
   <div class="sig"><span class="mute small">${esc(x.sym.replace('_','/'))}</span>${x.chg!=null?`<span class="${x.chg>=0?'up':'down'} small num">${x.chg>=0?'+':''}${x.chg.toFixed(2)}% 24h</span>`:''}</div>
-  ${x.err?`<div class="down small" style="margin-top:8px">${esc(x.err)}</div>`:p?`<div class="sig"><span class="small ${esc(p.cls)}">${esc(p.action)}</span>${badge}</div>${meterHTML(p.score)}<div class="odds">${bt&&bt.n>=15?`Recently: ${Math.round(bt.winRate*10)} in 10 signals made money · overall ${bt.avgR>=0?'profitable':'losing'}`:'Still learning this market'}</div>`:'<div class="mute small" style="margin-top:8px">Loading…</div>'}</button>`}).join('')}
+  ${x.err?`<div class="down small" style="margin-top:8px">${esc(x.err)}</div>`:p?`<div class="sig"><span class="small ${esc(p.cls)}">${esc(p.action)}${x.reopenAt?` · <b>reopens ${esc(tdate(x.reopenAt))}</b>`:''}</span>${badge}</div>${meterHTML(p.score)}<div class="odds">${bt&&bt.n>=15?`Recently: ${Math.round(bt.winRate*10)} in 10 signals made money · overall ${bt.avgR>=0?'profitable':'losing'}`:'Still learning this market'}</div>`:'<div class="mute small" style="margin-top:8px">Loading…</div>'}</button>`}).join('')}
 
 function renderDetail(){const el=$('#detail'),x=mk(st.sel);if(!x){el.innerHTML='';return}
  const p=x.plan,ai=x.ai,bt=x.bt;
