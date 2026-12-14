@@ -143,7 +143,11 @@ main{display:grid;grid-template-columns:330px minmax(0,1fr);gap:16px;padding:0 m
 .newsline{margin-top:12px;padding:10px 12px;border-radius:10px;background:var(--bg);font-size:14px}
 .flag{border-left:4px solid var(--warn);padding:8px 12px;background:var(--bg);border-radius:0 8px 8px 0;margin-top:10px;font-weight:600}
 .bigbtn{min-height:56px;font-size:18px;padding:0 26px}
-.tfs{display:flex;gap:5px;flex-wrap:wrap}.tfs button{min-height:38px;padding:0 10px}.tfs button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.tfs{display:flex;gap:5px;flex-wrap:wrap}.fullbtn{margin-left:4px;white-space:nowrap}
+.chartbox{display:flex;flex-direction:column;gap:16px}
+body.chartfull{overflow:hidden}body.chartfull .tabs{display:none!important}
+body.chartfull #chartBox{position:fixed;inset:0;z-index:60;background:var(--bg);gap:8px;padding:calc(8px + env(safe-area-inset-top)) max(10px,env(safe-area-inset-right)) calc(8px + env(safe-area-inset-bottom)) max(10px,env(safe-area-inset-left))}
+body.chartfull #chartBox .fig{flex:1;min-height:0}body.chartfull #chartBox>.row:last-child{margin-top:0!important}.tfs button{min-height:38px;padding:0 10px}.tfs button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
 .fig{position:relative;min-height:360px;background:var(--panel);border:1px solid var(--line);border-radius:14px;overflow:hidden}
 .fig>canvas{position:absolute;inset:0;width:100%;height:100%}#hov{cursor:crosshair;touch-action:pan-y}
 @media(max-width:600px){.fig{min-height:280px}}
@@ -436,7 +440,13 @@ function showPage(p,push){if(!PAGES.includes(p))p='home';const changed=p!==page;
  if(p==='markets'&&D&&typeof renderDetail==='function')renderDetail();
  updBadges()}
 $('#tabs').addEventListener('click',e=>{const b=e.target.closest('[data-page]');if(b)showPage(b.dataset.page,true)});
-addEventListener('popstate',e=>showPage(e.state&&e.state.pg||'home',false));
+function chartFull(on){if(on===!!st.full)return;st.full=on;document.body.classList.toggle('chartfull',on);
+ if(on){history.pushState({pg:page,full:1},'',location.href);const de=document.documentElement;if(de.requestFullscreen&&!document.fullscreenElement)de.requestFullscreen({navigationUI:'hide'}).then(()=>{try{screen.orientation.lock('landscape').catch(()=>{})}catch(e){}}).catch(()=>{})}
+ else{try{screen.orientation.unlock()}catch(e){}if(document.fullscreenElement&&document.exitFullscreen)document.exitFullscreen().catch(()=>{});if(history.state&&history.state.full)history.back()}
+ renderDetail()}
+document.addEventListener('fullscreenchange',()=>{if(!document.fullscreenElement&&st.full)chartFull(false)});
+addEventListener('keydown',e=>{if(e.key==='Escape'&&st.full)chartFull(false)});
+addEventListener('popstate',e=>{if(st.full&&!(e.state&&e.state.full)){st.full=false;document.body.classList.remove('chartfull');try{screen.orientation.unlock()}catch(x){}if(document.fullscreenElement)document.exitFullscreen().catch(()=>{});renderDetail();return}showPage(e.state&&e.state.pg||'home',false)});
 {let p0=new URLSearchParams(location.search).get('p');if(!p0)try{p0=sessionStorage.getItem('eio:page')}catch(e){}history.replaceState({pg:p0||'home'},'',location.href);showPage(p0||'home',false)}
 let hPage=0,hFilt='all',hNew=true;document.addEventListener('click',e=>{const b=e.target.closest&&e.target.closest('[data-hsort]');if(!b)return;hNew=!hNew;hPage=0;renderLower()});document.addEventListener('click',e=>{const b=e.target.closest&&e.target.closest('[data-hf]');if(!b)return;hFilt=b.dataset.hf;hPage=0;renderLower()});document.addEventListener('click',e=>{const b=e.target.closest&&e.target.closest('[data-hp]');if(!b)return;hPage=Math.max(0,hPage+(+b.dataset.hp));renderLower();$('#hDrop').scrollIntoView({block:'start',behavior:'smooth'})});
 const openT=new Set();document.addEventListener('toggle',e=>{const d=e.target;if(d.classList&&d.classList.contains('trd'))d.open?openT.add(d.dataset.tid):openT.delete(d.dataset.tid)},true);
@@ -463,12 +473,13 @@ function renderDetail(){const el=$('#detail'),x=mk(st.sel);if(!x){el.innerHTML='
   ${news}
   ${x.tap?`<h3 style="margin-top:18px">One tap and Easy Odds will:</h3><ol class="steps">${x.tap.map(l=>`<li>${l}</li>`).join('')}</ol><button class="pri bigbtn" id="bPlace">Place this trade</button>`:''}
  </div>
- <div class="row" style="justify-content:space-between"><span class="small mute">${D.marketOpen&&x.open!==false?'<span class="dot on" style="display:inline-block;vertical-align:middle"></span> Live <b class="num" id="livePx" style="color:var(--ink)">'+fp(x.price)+'</b> · ':''}Drag the chart sideways to look back. Tap for details.</span>
-  <div class="tfs" role="group" aria-label="Chart timeframe">${['2m','5m','10m','15m','1h','4h'].map(t=>`<button data-tf="${t}" aria-pressed="${st.tf===t}">${t}</button>`).join('')}</div></div>
+ <div class="chartbox" id="chartBox"><div class="row" style="justify-content:space-between"><span class="small mute">${st.full?`<b style="color:var(--ink);font-size:15px">${esc(x.name)}</b> · `:''}${D.marketOpen&&x.open!==false?'<span class="dot on" style="display:inline-block;vertical-align:middle"></span> Live <b class="num" id="livePx" style="color:var(--ink)">'+fp(x.price)+'</b> · ':''}Drag the chart sideways to look back. Tap for details.</span>
+  <div class="tfs" role="group" aria-label="Chart timeframe">${['2m','5m','10m','15m','1h','4h'].map(t=>`<button data-tf="${t}" aria-pressed="${st.tf===t}">${t}</button>`).join('')}<button id="bFull" class="fullbtn" aria-label="${st.full?'Close full screen':'Full screen chart'}">${st.full?'✕ Close':'⛶ Full screen'}</button></div></div>
  <div class="fig"><canvas id="chart" aria-label="Price chart"></canvas><canvas id="hov" aria-hidden="true"></canvas><div class="tip" id="tip" hidden></div></div>
- <div class="row" style="justify-content:space-between;margin-top:-8px"><span class="row"><button id="panL" style="min-height:36px" aria-label="Show earlier">◀ Earlier</button><button id="panR" style="min-height:36px" aria-label="Show later">Later ▶</button><button id="panNow" style="min-height:36px">Now</button></span><span class="small mute num" id="panLab"></span></div>
+ <div class="row" style="justify-content:space-between;margin-top:-8px"><span class="row"><button id="panL" style="min-height:36px" aria-label="Show earlier">◀ Earlier</button><button id="panR" style="min-height:36px" aria-label="Show later">Later ▶</button><button id="panNow" style="min-height:36px">Now</button></span><span class="small mute num" id="panLab"></span></div></div>
  <details class="expert" id="expert" ${st.expert?'open':''}><summary>Expert details: indicators, track record, time-of-day patterns, full news report</summary><div class="grid2">${expertHTML(x)}</div></details>`;
  $('#expert').addEventListener('toggle',e=>{st.expert=e.target.open});
+ $('#bFull').addEventListener('click',()=>chartFull(!st.full));
  drawChart()}
 function expertHTML(x){const p=x.plan,bt=x.bt,ai=x.ai,m=x;
  const facs=(x.factors||[]).map(f=>{const s=Math.sign(f.pts),d=Math.sign(p.score),ok=s&&s===d,neg=s&&s!==d;return `<li><span class="${ok?'up':neg?'down':'mute'}">${ok?'✓':neg?'✗':'•'}</span><span><b>${esc(f.label)}</b><br><span class="why">${esc(f.why)}</span></span><span class="num small">${f.pts>0?'+':''}${f.pts}</span></li>`}).join('');
