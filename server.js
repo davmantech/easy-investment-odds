@@ -438,6 +438,13 @@ function stats(list) {
 }
 const closedIn = (kind, key) => st.groups.filter(g => g.closed && g.closedAt && !(g.flags && g.flags.closedBy === 'belonged to the previous account') && (kind === 'all' || keyOf[kind](g.closedAt) === key));
 const cashIn = (kind, key) => st.cash.filter(c => kind === 'all' || keyOf[kind](c.t) === key);
+function board() { // leaderboard: finished trades' profit/loss per market, best first
+  const now = Date.now(), out = {};
+  for (const k of ['week', 'month', 'all']) { const by = {};
+    for (const g of closedIn(k, k === 'all' ? null : keyOf[k](now))) { const b = by[g.sym] = by[g.sym] || { sym: g.sym, name: core.meta(g.sym).name, n: 0, won: 0, pl: 0, best: null, worst: null }; const pl = g.pl || 0; b.n++; if (pl > 0) b.won++; b.pl += pl; b.best = b.best == null ? pl : Math.max(b.best, pl); b.worst = b.worst == null ? pl : Math.min(b.worst, pl); }
+    out[k] = Object.values(by).sort((a, b) => b.pl - a.pl); }
+  return out;
+}
 function performance() {
   const now = Date.now(), tgt = { day: settings.targetDay, week: settings.targetWeek, month: settings.targetMonth }, out = {};
   for (const k of ['day', 'week', 'month', 'all']) { const s = stats(closedIn(k, k === 'all' ? null : keyOf[k](now))); s.target = tgt[k] || 0; s.hit = !!(s.target && s.pl >= s.target);
@@ -616,7 +623,7 @@ function stateJSON() {
   const marketInfo = { open: mOpen, nextOpen: nOpen, nextOpenLabel: nOpen ? core.openLabel(nOpen) : null, weekend: !mOpen && core.isWeekendClose() };
   const P = EIOCore.poOf(settings), pol = poGroups();
   const po = { on: settings.strategy === 'profit', ...P, open: pol.length, permits: st.po ? st.po.permits : P.slots, pausedUntil: st.po && st.po.pausedUntil > Date.now() ? st.po.pausedUntil : 0, hold: !!(st.po && st.po.hold), rollLabel: core.rollLabel(), openPL: pol.reduce((a, g) => a + poUpl(g), 0) };
-  return { po, month: st.month ? { pct: st.month.pct || 0, half: !!st.month.half, stopped: !!st.month.stopped } : null, stratStats: st.stratStats || {}, stratPaused: st.stratPaused || {}, marketInfo, sweep, plan: targetPlan(), perf: performance(), auto, mock: MOCK, live: LIVE, news: !!process.env.ANTHROPIC_API_KEY, push: !!webpush, settings, account: acct, marketOpen: (MOCK && !process.env.MOCK_CLOSED) || core.marketOpen(), sessions: core.sessions(), lastUpdate: st.lastUpdate,
+  return { po, month: st.month ? { pct: st.month.pct || 0, half: !!st.month.half, stopped: !!st.month.stopped } : null, board: board(), stratStats: st.stratStats || {}, stratPaused: st.stratPaused || {}, marketInfo, sweep, plan: targetPlan(), perf: performance(), auto, mock: MOCK, live: LIVE, news: !!process.env.ANTHROPIC_API_KEY, push: !!webpush, settings, account: acct, marketOpen: (MOCK && !process.env.MOCK_CLOSED) || core.marketOpen(), sessions: core.sessions(), lastUpdate: st.lastUpdate,
     others: (st.others || []).map(t => ({ ...t, name: core.meta(t.sym).name, unit: core.meta(t.sym).unit })), brokerOpen: (st.others || []).length + core.groups().reduce((a, g) => a + (g.live ? g.live.length : g.tradeIds.length), 0),
     markets, groups: core.groups().map(tradeView), history: st.groups.filter(g => g.closed).sort((a, b) => (b.closedAt || 0) - (a.closedAt || 0)).slice(0, 100), alerts: st.alerts.slice(0, 50), errors: st.errors.slice(0, 5), known: Object.keys(EIOCore.KNOWN).map(k => ({ sym: k, name: EIOCore.KNOWN[k].name })) };
 }
