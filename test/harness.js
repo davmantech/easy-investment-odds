@@ -14,7 +14,7 @@ const SPR={XAU_USD:.4,WTICO_USD:.03,BCO_USD:.03,EUR_USD:.00014,GBP_USD:.0002,USD
 const CTL={htf:{},force:{},fail:{},halted:{},untradeable:{},orderN:0,failOrderN:0,log:[]};
 let B=null;
 class SB{
- constructor(){this.env='practice';this.mock=true;const s=(()=>{try{return JSON.parse(fs.readFileSync(SF,'utf8'))}catch(e){return null}})();
+ constructor(){this.env=process.env.HARNESS_ENV||'practice';this.mock=true;const s=(()=>{try{return JSON.parse(fs.readFileSync(SF,'utf8'))}catch(e){return null}})();
   Object.assign(this,s||{price:{...BASE},trades:{},seq:100,balance:100000,txn:1,xfers:[],hist:{}});B=this}
  persist(){fs.writeFileSync(SF,JSON.stringify({price:this.price,trades:this.trades,seq:this.seq,balance:this.balance,txn:this.txn,xfers:this.xfers,hist:{}}))}
  chk(m){if(CTL.fail[m]>0){CTL.fail[m]--;const e=new Error('OANDA error 504');e.status=504;throw e}}

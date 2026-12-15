@@ -50,7 +50,6 @@ const ACCT_KEY = MOCK ? 'mock' : `${process.env.OANDA_ENV === 'live' ? 'live' : 
 if (saved.acctKey && saved.acctKey !== ACCT_KEY) {
   for (const g of st.groups) if (!g.closed) { g.closed = true; g.closedAt = Date.now(); g.flags = { ...(g.flags || {}), closedBy: 'belonged to the previous account' }; }
   st.po = null; st.dayKey = null; st.dayStart = null; st.pausedUntil = 0; st.cash = []; st.lastTxn = null; st.targetsHit = {}; st.last = {}; st.lastAlert = {};
-  if (process.env.OANDA_ENV === 'live') settings.autoTrade = false;
 }
 const broker = MOCK ? new MockOanda({ known: EIOCore.KNOWN }) : new Oanda({ token: process.env.OANDA_TOKEN, accountId: process.env.OANDA_ACCOUNT_ID, env: process.env.OANDA_ENV });
 const LIVE = broker.env === 'live';
@@ -195,7 +194,6 @@ async function placeTrade(sym, seenEntry, auto) {
     { const sb = core.sameBet(sym, p.dir); if (sb) throw new Error('A similar trade is already open, so this would double the same bet.'); }
     const PO = p.mode === 'profit' ? p.po : null;
     if (PO) {
-      if (LIVE) throw new Error('Profit-only trades work on the practice account only.');
       if (core.groups().filter(x => x.mode === 'profit').length >= PO.slots) throw new Error(`All ${PO.slots} Profit-only positions are already running.`);
       if (!st.po || st.po.permits <= 0) throw new Error('Waiting for a Profit-only trade to close in profit before opening another.');
       if (st.po.rest && st.po.rest[sym] > Date.now()) throw new Error(`Resting this market after a disaster stop until ${core.tloc(st.po.rest[sym])}.`);
@@ -352,7 +350,7 @@ async function poCheck() {
   }
 }
 // ---------- monthly loss limit: -6% halves trade sizes, -10% stops auto-trading until you switch it back on ----------
-async function checkHalt() { if (st.haltUntil && Date.now() >= st.haltUntil) { st.haltUntil = 0; save(); if (settings.autoTrade && !LIVE) await notify('New trading period: auto-trading restarted', 'The pause after you closed all trades has ended. Easy Odds is looking for trades again.', { kind: 'info', silent: true }); } }
+async function checkHalt() { if (st.haltUntil && Date.now() >= st.haltUntil) { st.haltUntil = 0; save(); if (settings.autoTrade) await notify('New trading period: auto-trading restarted', 'The pause after you closed all trades has ended. Easy Odds is looking for trades again.', { kind: 'info', silent: true }); } }
 async function checkMonthly() {
   if (!st.account) return; const mk = localDay().slice(0, 7), M = st.month = st.month || {};
   if (M.key !== mk) { st.month = { key: mk, start: st.account.balance }; save(); return; }
@@ -518,7 +516,7 @@ async function tick(force) {
         const prio = sym => { const p = st.data[sym]?.plan, bt = st.data[sym]?.a?.bt, h = p?.poHist?.x; if (p?.mode === 'profit') return (p.cr * 10) + (h && h.n >= 10 ? Math.max(-5, Math.min(5, h.avg / 2)) : 0); return (p ? p.cr * 10 : 0) + (bt && bt.n >= 15 ? Math.max(-5, Math.min(5, bt.avgR * 5)) : 0); };
         // Profit-only with auto-trading: any market that still passes every check can fill a free position, not just brand-new signals,
         // so after profits are banked (close times, profit lock) a still-good opportunity is reopened straight away
-        const poAuto = settings.strategy === 'profit' && settings.autoTrade && !LIVE;
+        const poAuto = settings.strategy === 'profit' && settings.autoTrade;
         const ready = sym => { const p = st.data[sym]?.plan; return !!(poAuto && p && p.go && p.mode === 'profit' && p.cr >= settings.alertRank); };
         const fresh = settings.watch.filter(sym => isFresh(sym) || ready(sym)).sort((a, b) => prio(b) - prio(a)); // best expected payoff first
         for (const sym of settings.watch) if (!fresh.includes(sym)) markSeen(sym);
@@ -533,10 +531,10 @@ async function tick(force) {
           }
           if (la && la.dir === p.dir && Date.now() - la.t < 2 * 36e5 && !MOCK) continue;
           st.lastAlert[sym] = { dir: p.dir, t: Date.now() };
-          const blocked = settings.autoTrade && !LIVE ? autoBlock(sym) : null;
-          if (settings.autoTrade && !LIVE && !blocked) { try { await placeTrade(sym, null, true); autoNote(sym, 'placed', 'Placed by auto-trading'); } catch (e) { autoNote(sym, 'skip', e.message); await notify(`Auto-trade skipped: ${m.name}`, e.message, { sym, kind: 'skip', silent: true }); } }
+          const blocked = settings.autoTrade ? autoBlock(sym) : null;
+          if (settings.autoTrade && !blocked) { try { await placeTrade(sym, null, true); autoNote(sym, 'placed', 'Placed by auto-trading'); } catch (e) { autoNote(sym, 'skip', e.message); await notify(`Auto-trade skipped: ${m.name}`, e.message, { sym, kind: 'skip', silent: true }); } }
           else if (blocked) { autoNote(sym, 'skip', blocked); await notify(`Skipped: ${p.dir > 0 ? 'BUY' : 'SELL'} ${m.name}`, `${blocked} No trade placed.`, { sym, kind: 'skip', silent: true }); }
-          else { if (!LIVE) autoNote(sym, 'alert', 'Auto-trading is off, so Easy Odds sent you an alert instead'); await notify(`${p.dir > 0 ? 'BUY' : 'SELL'} ${m.name} now · ${p.conf} confidence`, `${p.why.slice(0, 2).join('. ')}. Open Easy Odds and tap "Place this trade" — it sets the stop and targets for you.`, { sym, kind: 'signal', dir: p.dir }); }
+          else { autoNote(sym, 'alert', 'Auto-trading is off, so Easy Odds sent you an alert instead'); await notify(`${p.dir > 0 ? 'BUY' : 'SELL'} ${m.name} now · ${p.conf} confidence`, `${p.why.slice(0, 2).join('. ')}. Open Easy Odds and tap "Place this trade" — it sets the stop and targets for you.`, { sym, kind: 'signal', dir: p.dir }); }
         }
     });
     await phase('Daily checks', async () => { strategyStats(); await checkHalt(); await checkMonthly(); await checkLossPause(); await checkTargets(); applyTargetMode(); for (const sym of settings.watch) core.decide(sym); await dailySummary(); });
@@ -586,7 +584,7 @@ function stateJSON() {
       factors: a && a.last ? a.last.factors : null, pat: d.pat || null, ai: st.ai[sym] || null, chart: chartFor(sym) };
   });
   const acct = st.account ? { ...st.account, dayPL: core.todayPL(), locked: core.locked(), limitLeft: core.dayRoom(), openLoss: core.openLoss() } : null;
-  const auto = { haltUntil: st.haltUntil > Date.now() ? st.haltUntil : 0, nextPeriod: nextPeriod(), block: settings.autoTrade && !LIVE ? autoBlock('') : null, maxOpen: settings.maxOpen, on: settings.autoTrade && !LIVE, today: autoToday(), pausedUntil: st.pausedUntil > Date.now() ? st.pausedUntil : 0, streak: lossStreak(), targetRest: targetPause(), reduced: settings.afterTarget !== 'stop' && settings.afterTarget !== 'continue' ? targetReached() : null };
+  const auto = { haltUntil: st.haltUntil > Date.now() ? st.haltUntil : 0, nextPeriod: nextPeriod(), block: settings.autoTrade ? autoBlock('') : null, maxOpen: settings.maxOpen, on: settings.autoTrade, today: autoToday(), pausedUntil: st.pausedUntil > Date.now() ? st.pausedUntil : 0, streak: lossStreak(), targetRest: targetPause(), reduced: settings.afterTarget !== 'stop' && settings.afterTarget !== 'continue' ? targetReached() : null };
   const wkNow = weekOf(Date.now()), lastWk = weekOf(Date.now() - 7 * 864e5), sw = stats(closedIn('week', wkNow));
   const sweep = { on: settings.sweepOn, pct: settings.sweepPct, last: st.sweep, thisWeekPL: sw.pl, projected: sw.pl > 0 ? Math.floor(sw.pl * settings.sweepPct / 100) : 0,
     withdrawnSince: st.sweep ? st.cash.filter(c => c.amount < 0 && c.t >= st.sweep.at).reduce((a, c) => a - c.amount, 0) : 0, lastWeekKey: lastWk };
@@ -654,7 +652,6 @@ const server = http.createServer(async (req, res) => {
       }
       if (p === '/api/mode') {
         if (b.mode === 'profit') {
-          if (LIVE) return send(res, 400, { error: 'Profit-only works on the practice account only.' });
           settings.strategy = 'profit'; settings.po = EIOCore.poOf(settings); poReset();
         } else {
           const M = EIOCore.MODES[b.mode]; if (!M) return send(res, 400, { error: 'Unknown mode' });
@@ -666,7 +663,7 @@ const server = http.createServer(async (req, res) => {
         const wasAuto = settings.autoTrade;
         const num = (v, lo, hi, d) => { v = +v; return isNaN(v) ? d : Math.min(hi, Math.max(lo, v)); };
         settings.risk = num(b.risk, .1, 5, settings.risk); settings.dayLimit = num(b.dayLimit, .5, 10, settings.dayLimit); settings.maxOpen = Math.round(num(b.maxOpen, 1, 5, settings.maxOpen));
-        settings.alertRank = b.alertRank == 3 ? 3 : b.alertRank == 1 ? 1 : 2; settings.maxMarginPct = Math.round(num(b.maxMarginPct, 5, 100, settings.maxMarginPct || 20)); settings.autoTrade = !!b.autoTrade && !LIVE; if (!wasAuto && settings.autoTrade && st.month && st.month.stopped) { st.month.ack = true; st.month.stopped = false; } /* you switched it back on after the monthly stop */
+        settings.alertRank = b.alertRank == 3 ? 3 : b.alertRank == 1 ? 1 : 2; settings.maxMarginPct = Math.round(num(b.maxMarginPct, 5, 100, settings.maxMarginPct || 20)); settings.autoTrade = !!b.autoTrade; if (!wasAuto && settings.autoTrade && st.month && st.month.stopped) { st.month.ack = true; st.month.stopped = false; } /* you switched it back on after the monthly stop */
         settings.maxPerDay = Math.round(num(b.maxPerDay, 1, 20, settings.maxPerDay)); settings.lossPause = Math.round(num(b.lossPause, 0, 10, settings.lossPause));
         settings.targetDay = num(b.targetDay, 0, 1e7, settings.targetDay); settings.targetWeek = num(b.targetWeek, 0, 1e7, settings.targetWeek); settings.targetMonth = num(b.targetMonth, 0, 1e7, settings.targetMonth);
         if (b.smartSize !== undefined) settings.smartSize = !!b.smartSize;
