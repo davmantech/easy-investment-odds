@@ -32,7 +32,7 @@ const MODE_KEYS=['risk','dayLimit','maxOpen','alertRank','rebound','maxMarginPct
 // close times: local midnight, and 5 minutes before the New York 5 pm rollover (the markets' daily break), whatever the season
 const PO_DEFAULT={minWin:65,horizon:480,maxDays:3,weekendClose:true,margin:10,lock:10,trail:5,slots:4,net:10,disaster:25,closeTimes:['00:00','rollover'],finDay:.012};
 // the profit lock is editable (1–50%); the trailing gap always follows it at half the lock
-const poOf=s=>{const P={...PO_DEFAULT,...(s.po||{})};if(!Array.isArray(P.closeTimes)||P.closeTimes.includes('08:25'))P.closeTimes=PO_DEFAULT.closeTimes;if(P.disaster>25)P.disaster=25;P.maxDays=PO_DEFAULT.maxDays;P.weekendClose=true; /* risk review: closer disaster stop, 3-day limit and weekend rule for losing trades */P.lock=Math.min(50,Math.max(1,+P.lock||10));P.trail=P.lock/2;return P};
+const poOf=s=>{const P={...PO_DEFAULT,...(s.po||{})};if(!Array.isArray(P.closeTimes)||P.closeTimes.includes('08:25'))P.closeTimes=PO_DEFAULT.closeTimes;if(P.disaster>25)P.disaster=25;P.maxDays=PO_DEFAULT.maxDays;P.weekendClose=true; /* risk review: closer disaster stop, 3-day limit and weekend rule for losing trades */P.lock=Math.min(50,Math.max(1,+P.lock||10));P.margin=Math.min(50,Math.max(5,Math.round(+P.margin||10)));P.trail=P.lock/2;return P};
 const hmLabel=hm=>{const [h,mi]=hm.split(':').map(Number);return h===0&&mi===0?'midnight':`${h%12||12}:${String(mi).padStart(2,'0')} ${h<12?'am':'pm'}`};
 const poTimes=(P,rollLabel)=>P.closeTimes.map(x=>x==='rollover'?`just before the New York close${rollLabel?` (${rollLabel} now)`:''}`:hmLabel(x)).join(' and ');
 // wall-clock time in a time zone -> exact moment (ms)

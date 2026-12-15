@@ -646,6 +646,7 @@ const server = http.createServer(async (req, res) => {
       if (p === '/api/refresh') { await tick(true); return send(res, 200, { ok: true }); }
       if (p === '/api/research') { await research(String(b.sym)); core.decide(String(b.sym)); return send(res, 200, { ok: true }); }
       if (p === '/api/po') {
+        if (b.margin != null) { const mg = Math.round(+b.margin); if (!(mg >= 5 && mg <= 50)) return send(res, 400, { error: 'The amount committed per trade must be between 5% and 50%.' }); settings.po = { ...EIOCore.poOf(settings), margin: mg }; save(); tick(true); return send(res, 200, { ok: true, settings }); }
         const v = Math.round(+b.lock * 2) / 2; if (!(v >= 1 && v <= 50)) return send(res, 400, { error: 'The profit lock must be between 1% and 50%.' });
         settings.po = { ...EIOCore.poOf(settings), lock: v }; settings.po.trail = v / 2; save();
         tick(true); return send(res, 200, { ok: true, settings });
