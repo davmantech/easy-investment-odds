@@ -41,6 +41,7 @@ class SB{
  async marketOrder(sym,units,sl,tp){this.chk('marketOrder');CTL.orderN++;if(CTL.failOrderN&&CTL.orderN===CTL.failOrderN){const e=new Error('OANDA error 504');e.status=504;throw e}if(CTL.halted[sym])throw new Error('Broker refused the order: market halted');
   const px=units>0?this.ask(sym):this.bid(sym);if(sl!=null&&(units>0?sl>=this.bid(sym):sl<=this.ask(sym)))throw new Error('Broker refused the order: stop loss on fill loss');
   const id=String(++this.seq);this.trades[id]={id,sym,units:Math.trunc(units),price:px,sl,tp,state:'OPEN',openTime:NOW};this.persist();CTL.log.push(['order',sym,units,sl,tp]);return {tradeId:id,price:px}}
+ async setTP(id,sym,price){const t=this.trades[id];if(!t||t.state!=='OPEN'){const e=new Error('trade not open');e.status=404;throw e}t.tp=price;this.persist();CTL.log.push(['setTP',sym,price]);return {}}
  async setStop(id,sym,price){this.chk('setStop');const t=this.trades[id];if(!t||t.state!=='OPEN'){const e=new Error('trade not open');e.status=404;throw e}
   const ex=this.exitPx(t);if(t.units>0?price>=ex:price<=ex){const e=new Error('STOP_LOSS_ORDER price would be triggered immediately');e.status=400;throw e}
   t.sl=price;this.persist();CTL.log.push(['setStop',sym,price]);return {}}

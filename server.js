@@ -218,6 +218,25 @@ async function placeTrade(sym, seenEntry, auto) {
     return g;
   } finally { tradeLock = false; }
 }
+async function adopt(t) { // take over a trade opened in OANDA, as if Easy Odds had placed it with the current settings
+  const dir = Math.sign(t.units), units = Math.abs(t.units), m = core.meta(t.sym), lev = core.leverage(t.sym), q = core.quoteToUSD(t.sym, t.price), usdPer = st.fxUSD;
+  const PO = settings.strategy === 'profit' ? EIOCore.poOf(settings) : null;
+  const g = { id: crypto.randomBytes(6).toString('hex'), sym: t.sym, dir, units, entry: t.price, plannedEntry: t.price, tradeIds: [t.id], openedAt: t.openTime || Date.now(), beMoved: false, closed: false, flags: {}, auto: false, adopted: true, pl: 0, conf: 'Your trade', strategy: 'trend', score: 0, spread: null, why: ['You opened this in OANDA. Easy Odds now manages it with your current settings.'], warn: [] };
+  if (PO) {
+    const margin = t.margin || (q && usdPer ? units * t.price * q / usdPer / lev : 0); if (!margin) throw new Error('its committed amount is not known yet');
+    const dis = t.price * (1 - dir * PO.disaster / 100 / lev), sl = t.sl != null && (dir > 0 ? t.sl > dis : t.sl < dis) ? t.sl : dis; // your own stop stays if it's closer than the disaster stop
+    if (sl !== t.sl) await broker.setStop(t.id, t.sym, sl);
+    Object.assign(g, { mode: 'profit', margin, po: PO, lockAt: t.price + dir * t.price * PO.lock / 100 / lev, locked: false, peak: 0, sl, tp1: null, tp2: null, riskAmt: margin * PO.disaster / 100, riskPct: PO.margin * PO.disaster / 100 });
+  } else {
+    const d = st.data[t.sym], atr = d && d.a && d.a.last && d.a.last.atr, spr = (d && (d.liveSpread || d.spread)) || 0;
+    let sl = t.sl, tp = t.tp;
+    if (sl == null) { if (!atr) throw new Error(`add ${m.name} to your watchlist so Easy Odds can set its stop`); sl = t.price - dir * Math.max(1.5 * atr, 10 * spr); await broker.setStop(t.id, t.sym, sl); } // the same stop distance Easy Odds uses for its own trades
+    if (tp == null) { tp = t.price + dir * 1.5 * Math.abs(t.price - sl); await broker.setTP(t.id, t.sym, tp); }
+    Object.assign(g, { sl, tp1: tp, tp2: tp, margin: t.margin, riskAmt: q && usdPer ? units * Math.abs(t.price - sl) * q / usdPer : null, riskPct: settings.risk });
+  }
+  st.groups.push(g); save();
+  await notify(`Easy Odds took over your ${dir > 0 ? 'BUY' : 'SELL'} ${m.name}`, PO ? `Opened by you in OANDA. It now follows your Profit-only settings: profit lock at +${PO.lock}%, trailing ${PO.trail}% behind the best profit, and the close-time rules. Disaster stop ${core.fp(g.sl, g.entry)}.` : `Opened by you in OANDA. It now follows Easy Odds' rules. Stop ${core.fp(g.sl, g.entry)}, take profit ${core.fp(g.tp1, g.entry)}${t.sl != null || t.tp != null ? ' (your own stop/target kept)' : ''}.`, { sym: t.sym, kind: 'placed', dir });
+}
 async function closeGroup(g, why) {
   for (const id of g.tradeIds) { try { await broker.closeTrade(id); } catch (e) { if (e.status !== 404) noteErr('Close ' + id + ': ' + e.message); } }
   g.flags.closedBy = why; save();
@@ -226,6 +245,9 @@ async function manageTrades() {
   const open = await withRetry(() => broker.openTrades()); const openIds = new Set(open.map(t => t.id));
   // trades in the OANDA account that the app did not open (e.g. placed in the OANDA app): shown, never managed
   const mine = new Set(st.groups.flatMap(g => g.tradeIds)), prevOthers = st.others || []; st.others = open.filter(t => !mine.has(t.id));
+  if (LIVE && st.others.length) { // Real account: trades you opened in OANDA follow Easy Odds' settings too
+    for (const t of st.others) { try { await adopt(t); } catch (e) { if (!st.lastAlert['adopt:' + t.id]) { st.lastAlert['adopt:' + t.id] = Date.now(); noteErr(`Can't take over your ${core.meta(t.sym).name} trade yet: ${e.message}`); } } }
+    const now = new Set(st.groups.flatMap(g => g.tradeIds)); st.others = st.others.filter(t => !now.has(t.id)); }
   for (const t of prevOthers) if (!openIds.has(t.id)) { // a trade you opened yourself has closed: note its result (kept out of the app's daily limit)
     try { const x = await broker.trade(t.id); st.manual = (st.manual || []).filter(m => Date.now() - m.t < 40 * 864e5); st.manual.push({ t: Date.now(), day: localDay(), id: t.id, sym: t.sym, pl: (x.realizedPL || 0) + (x.financing || 0) }); save(); } catch (e) {} }
   for (const t of st.others) if (t.sl == null && !st.lastAlert['nostop:' + t.id]) {
