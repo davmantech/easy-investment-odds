@@ -4,7 +4,7 @@ let proc=null,cookie='';const PORT=8299,CTL=8199;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 function at(zone,y,mo,d,h,mi){let t=Date.UTC(y,mo-1,d,h,mi);for(let k=0;k<3;k++){const p=Object.fromEntries(new Intl.DateTimeFormat('en-CA',{timeZone:zone,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(new Date(t)).map(x=>[x.type,x.value]));t+=Date.UTC(y,mo-1,d,h,mi)-Date.UTC(+p.year,+p.month-1,+p.day,+p.hour,+p.minute)}return t}
 async function start(dataDir,now,fresh){if(fresh){require('fs').rmSync(dataDir,{recursive:true,force:true});require('fs').rmSync('/tmp/eioh-broker.json',{force:true})}
- proc=spawn('node',['-r',require('path').join(__dirname,'harness.js'),APP],{env:{...process.env,OANDA_MOCK:'1',MOCK_CLOSED:'1',MOCK_TICK_MS:'1000000000',APP_PASSWORD:'test',DATA_DIR:dataDir,PORT:String(PORT),FAKE_NOW:String(now),CTL_PORT:String(CTL)},stdio:['ignore','pipe','pipe']});
+ proc=spawn('node',['-r',require('path').join(__dirname,'harness.js'),APP],{env:{...process.env,EIO_SINGLE:'1',OANDA_MOCK:'1',MOCK_CLOSED:'1',MOCK_TICK_MS:'1000000000',APP_PASSWORD:'test',DATA_DIR:dataDir,PORT:String(PORT),FAKE_NOW:String(now),CTL_PORT:String(CTL)},stdio:['ignore','pipe','pipe']});
  proc.out='';proc.stdout.on('data',d=>proc.out+=d);proc.stderr.on('data',d=>proc.out+=d);
  for(let i=0;i<60;i++){await sleep(250);try{const r=await fetch(`http://localhost:${PORT}/api/login`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({password:'test'})});if(r.ok){cookie=r.headers.get('set-cookie').split(';')[0];break}}catch(e){}}
  await sleep(1500)}

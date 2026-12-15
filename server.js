@@ -2,6 +2,8 @@
 // Watches markets 24/7 using OANDA prices, decides with the shared core, places and manages trades,
 // and sends push notifications. Single user, protected by APP_PASSWORD.
 'use strict';
+// Demo / Real: unless this is one of the two account copies (or a single-account test run), start the launcher instead
+if (!process.env.EIO_CHILD && !process.env.EIO_SINGLE) { require('./lib/launcher.js'); return; }
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -32,8 +34,8 @@ const st = { data: {}, ai: saved.ai || {}, groups: saved.groups || [], alerts: s
   sweep: saved.sweep || null,
   spreadSeen: saved.spreadSeen || {},
   po: saved.po || null, month: saved.month || {}, manual: saved.manual || [], others: saved.others || [], subs: saved.subs || [], targetsHit: saved.targetsHit || {}, pausedUntil: saved.pausedUntil || 0, haltUntil: saved.haltUntil || 0, summaryDay: saved.summaryDay || null, dayKey: saved.dayKey || null, dayStart: saved.dayStart ?? null, account: null, fxUSD: null, lastUpdate: 0, lastBars: 0, errors: [] };
-const secret = saved.secret || crypto.randomBytes(32).toString('hex');
-let vapid = saved.vapid || null;
+const secret = process.env.EIO_SECRET || saved.secret || crypto.randomBytes(32).toString('hex');
+let vapid = (process.env.EIO_VAPID ? JSON.parse(process.env.EIO_VAPID) : null) || saved.vapid || null;
 if (webpush) { if (!vapid) vapid = webpush.generateVAPIDKeys(); webpush.setVapidDetails('mailto:' + (process.env.CONTACT_EMAIL || 'owner@example.com'), vapid.publicKey, vapid.privateKey); }
 let saveT = null, saveDue = 0;
 function snapshot() { const o = { haltUntil: st.haltUntil, po: st.po, month: st.month, manual: st.manual, others: st.others, spreadSeen: st.spreadSeen, sweep: st.sweep, acctKey: ACCT_KEY, cash: st.cash.slice(-500), lastTxn: st.lastTxn, dayStartAt: st.dayStartAt, targetsHit: st.targetsHit, settings, pausedUntil: st.pausedUntil, summaryDay: st.summaryDay, ai: st.ai, groups: st.groups.slice(-200), alerts: st.alerts.slice(0, 100), last: st.last, lastAlert: st.lastAlert, subs: st.subs, dayKey: st.dayKey, dayStart: st.dayStart, secret, vapid }; return o; }
@@ -53,7 +55,7 @@ if (saved.acctKey && saved.acctKey !== ACCT_KEY) {
 }
 const broker = MOCK ? new MockOanda({ known: EIOCore.KNOWN }) : new Oanda({ token: process.env.OANDA_TOKEN, accountId: process.env.OANDA_ACCOUNT_ID, env: process.env.OANDA_ENV });
 const LIVE = broker.env === 'live';
-const log = (...a) => console.log(new Date().toISOString(), ...a);
+const log = (...a) => console.log(new Date().toISOString(), ...(process.env.EIO_LABEL ? ['[' + process.env.EIO_LABEL + ']'] : []), ...a);
 function noteErr(msg) { log('ERROR', msg); st.errors.unshift({ t: Date.now(), msg: String(msg) }); st.errors = st.errors.slice(0, 10); }
 
 // ---------- notifications ----------
@@ -61,7 +63,7 @@ async function notify(title, body, opt = {}) {
   st.alerts.unshift({ t: Date.now(), title, body, sym: opt.sym || null, kind: opt.kind || 'info', dir: opt.dir || 0 });
   st.alerts = st.alerts.slice(0, 100); save(); log('ALERT', title, '|', body);
   if (!webpush || opt.silent) return;
-  const payload = JSON.stringify({ title: (MOCK ? '[SIMULATED] ' : '') + title, body, tag: (opt.sym || '') + (opt.kind || ''), url: opt.url || (opt.kind === 'closed' ? '/?p=results' : opt.sym ? '/?p=markets#' + opt.sym : '/?p=alerts') });
+  const payload = JSON.stringify({ title: (MOCK ? '[SIMULATED] ' : '') + (process.env.EIO_LABEL ? process.env.EIO_LABEL + ': ' : '') + title, body, tag: (opt.sym || '') + (opt.kind || ''), url: opt.url || (opt.kind === 'closed' ? '/?p=results' : opt.sym ? '/?p=markets#' + opt.sym : '/?p=alerts') });
   for (const s of [...st.subs]) {
     try { await webpush.sendNotification(s, payload, { TTL: 3600 }); }
     catch (e) { if (e.statusCode === 404 || e.statusCode === 410) { st.subs = st.subs.filter(x => x.endpoint !== s.endpoint); save(); } else log('push failed', e.statusCode || e.message); }

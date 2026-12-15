@@ -65,7 +65,9 @@ header{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;justify-cont
 .brand{display:flex;align-items:center;gap:10px}.brand h1{font-size:21px}
 .hstat{display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:13px}
 .pill{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:99px;background:var(--panel);border:1px solid var(--line);font-weight:600;white-space:nowrap}
-.pill.prac{border-color:var(--accent);color:var(--accent)}.pill.live{background:var(--down);color:#fff;border-color:var(--down)}.pill.sim{border-color:var(--warn);color:var(--warn)}
+.pill.prac{border-color:var(--accent);color:var(--accent)}.pill.live{background:var(--down);color:#fff;border-color:var(--down)}
+.acctsw{display:inline-flex;padding:3px;border-radius:999px;background:var(--steel);gap:2px}.acctsw button{min-height:34px;padding:0 16px;border:0;border-radius:999px;background:none;font-weight:700;color:var(--mute)}
+.acctsw button[aria-pressed="true"][data-acct="demo"]{background:var(--accent);color:#fff}.acctsw button[aria-pressed="true"][data-acct="real"]{background:var(--down);color:#fff}.acctsw button:disabled{opacity:.4}.pill.sim{border-color:var(--warn);color:var(--warn)}
 .dot{width:8px;height:8px;border-radius:50%;background:var(--mute)}.dot.on{background:var(--up);animation:pulse 2s infinite}
 @keyframes pulse{50%{opacity:.35}}
 .riskbar{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:1px;background:var(--line);border-bottom:1px solid var(--line)}
@@ -75,7 +77,7 @@ header{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;justify-cont
 </style>
 <header>
  <div class="brand"><svg width="32" height="32" viewBox="0 0 34 34" aria-hidden="true"><rect width="34" height="34" rx="8" fill="currentColor"/><path d="M6 24l7-8 5 5 10-12" stroke="var(--bg)" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/><circle cx="28" cy="9" r="3" fill="var(--up)"/></svg><h1>Easy Investment Odds</h1></div>
- <div class="hstat"><span class="pill" id="envPill"></span><span class="pill"><span class="dot" id="dot"></span><span id="feed"></span></span><span class="pill" id="sess"></span></div>
+ <div class="hstat"><div class="acctsw" id="acctSw" role="group" aria-label="Account: Demo or Real" hidden><button data-acct="demo">Demo</button><button data-acct="real">Real</button></div><span class="pill" id="envPill"></span><span class="pill"><span class="dot" id="dot"></span><span id="feed"></span></span><span class="pill" id="sess"></span></div>
  <div class="row"><button id="bRefresh">Refresh</button><button id="bPush">Turn on phone alerts</button><button id="bSet" class="pri">Settings</button></div>
 </header>
 <div class="riskbar" id="riskbar" data-pg="home"></div>
@@ -345,7 +347,12 @@ $('#loginForm').addEventListener('submit',async e=>{e.preventDefault();$('#login
 
 async function load(){try{D=await api('/api/state');st.acct=D.account;st.account=D.account?{...D.account}:null;st.groups=D.groups;if(!st.sel||!D.markets.some(m=>m.sym===st.sel))st.sel=(location.hash.slice(1)&&D.markets.some(m=>m.sym===location.hash.slice(1)))?location.hash.slice(1):D.markets[0]?.sym;render();setOffline(false)}catch(e){if(e.net||/^5\d\d$/.test(String(e.status||'')))setOffline(true);else if(e.message!=='Please log in')say(e.message)}}
 function setOffline(on){const b=$('#offBanner');if(!b)return;if(on){b.hidden=false;b.textContent="Can't reach Easy Odds right now (it may be restarting after an update, or your internet dropped). Retrying automatically. Your trades are safe: stops and targets are held by OANDA."}else b.hidden=true}
-var start=function(){$('#login').hidden=true;$('#app').hidden=false;load();clearInterval(start.t);start.t=setInterval(load,D&&D.mock?8000:15000)};
+/* Demo / Real switch: each account trades on its own, with its own trades, history and settings */
+let ACCTS=null;async function loadAccts(){try{const r=await fetch('/api/accounts');if(!r.ok)return;ACCTS=await r.json();const w=$('#acctSw');w.hidden=false;for(const b of w.querySelectorAll('[data-acct]')){const k=b.dataset.acct;b.setAttribute('aria-pressed',String(ACCTS.current===k));b.disabled=!ACCTS[k];b.title=ACCTS[k]?'':(k==='real'?'Add your live OANDA key in Render to use Real':'Add your practice OANDA key in Render to use Demo')}}catch(e){}}
+$('#acctSw').addEventListener('click',async e=>{const b=e.target.closest('[data-acct]');if(!b||!ACCTS||b.dataset.acct===ACCTS.current)return;const k=b.dataset.acct;
+ if(k==='real'&&!confirm('Switch to REAL money?\n\nYou will see and control your live OANDA account. Demo keeps running on its own in the background.'))return;
+ try{await api('/api/account',{acct:k});location.reload()}catch(err){say(err.message)}});
+var start=function(){$('#login').hidden=true;$('#app').hidden=false;loadAccts();load();clearInterval(start.t);start.t=setInterval(load,D&&D.mock?8000:15000)};
 
 /* ---------- render ---------- */
 const mk=sym=>D.markets.find(m=>m.sym===sym);
