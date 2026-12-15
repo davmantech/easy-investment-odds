@@ -661,9 +661,9 @@ const server = http.createServer(async (req, res) => {
       if (p === '/api/live') return send(res, 200, { t: st.liveAt || 0, prices: st.live || {} });
       if (p === '/api/candles') {
         const sym = String(url.searchParams.get('sym') || ''); if (!settings.watch.includes(sym)) return send(res, 404, { error: 'Unknown market' });
-        const tf = String(url.searchParams.get('tf') || '2m'), gran = { '2m': 'M2', '5m': 'M5', '10m': 'M10' }[tf]; if (!gran) return send(res, 400, { error: 'Unknown timeframe' });
+        const tf = String(url.searchParams.get('tf') || '2m'), gran = { '15s': 'S15', '30s': 'S30', '1m': 'M1', '2m': 'M2', '5m': 'M5', '10m': 'M10' }[tf]; if (!gran) return send(res, 400, { error: 'Unknown timeframe' });
         st.small = st.small || {}; const key = sym + ':' + tf, c = st.small[key];
-        if (!c || Date.now() - c.t > 20000) { try { st.small[key] = { t: Date.now(), b: (await broker.candles(sym, { M2: 760, M5: 320, M10: 170 }[gran], gran)).map(x => [x.t, x.o, x.h, x.l, x.c]) }; } catch (e) { return send(res, 502, { error: `Could not load ${tf} prices: ` + e.message }); } }
+        if (!c || Date.now() - c.t > 20000) { try { st.small[key] = { t: Date.now(), b: (await broker.candles(sym, { S15: 480, S30: 480, M1: 600, M2: 760, M5: 320, M10: 170 }[gran], gran)).map(x => [x.t, x.o, x.h, x.l, x.c]) }; } catch (e) { return send(res, 502, { error: `Could not load ${tf} prices: ` + e.message }); } }
         return send(res, 200, { b: st.small[key].b });
       }
       if (p === '/api/push/key') return send(res, 200, { key: vapid ? vapid.publicKey : null });
