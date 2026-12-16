@@ -192,17 +192,19 @@ async function placeTrade(sym, seenEntry, auto) {
     const p = core.decide(sym);
     if (!p || !p.go) throw new Error(p ? `Not placing: ${p.action}. ${p.sub}` : 'No current plan for this market');
     if (seenEntry && Math.abs(p.entry - seenEntry) > .3 * p.risk) throw new Error('The price has moved since you looked. Please review the new plan and tap again.');
-    if (core.groups().some(g => g.sym === sym)) throw new Error('Easy Odds already has a trade on this market. It only holds one of its own trades per market.');
+    const rv = p.reverse ? core.groups().find(g => g.id === p.reverse && g.sym === sym && g.dir === -p.dir) : null; // reversing: the current trade is in profit and this opposite signal is stronger
+    if (core.groups().some(g => g.sym === sym && g !== rv)) throw new Error('Easy Odds already has a trade on this market. It only holds one of its own trades per market.');
     if (st.account && st.account.hedging === false && (st.others || []).some(t => t.sym === sym && Math.sign(t.units) === -p.dir)) throw new Error('Your OANDA account has hedging off, so this trade would close your own opposite trade on this market instead of opening a new one.');
     { const sb = core.sameBet(sym, p.dir); if (sb) throw new Error('A similar trade is already open, so this would double the same bet.'); }
     const PO = p.mode === 'profit' ? p.po : null;
     if (PO) {
-      if (core.groups().filter(x => x.mode === 'profit').length >= PO.slots) throw new Error(`All ${PO.slots} Profit-only positions are already running.`);
-      if (!st.po || st.po.permits <= 0) throw new Error('Waiting for a Profit-only trade to close in profit before opening another.');
+      if (core.groups().filter(x => x.mode === 'profit' && x !== rv).length >= PO.slots) throw new Error(`All ${PO.slots} Profit-only positions are already running.`);
+      if (!rv && (!st.po || st.po.permits <= 0)) throw new Error('Waiting for a Profit-only trade to close in profit before opening another.');
       if (st.po.rest && st.po.rest[sym] > Date.now()) throw new Error(`Resting this market after a disaster stop until ${core.tloc(st.po.rest[sym])}.`);
       if (st.po.hold && !st.po.hold.ok[sym]) throw new Error('Profits were closed at the morning close time. New positions open once this market reopens after its daily break.');
-    } else if (core.groups().length >= settings.maxOpen) throw new Error('You already have the maximum number of open trades.');
+    } else if (core.groups().filter(x => x !== rv).length >= settings.maxOpen) throw new Error('You already have the maximum number of open trades.');
     if (core.locked()) throw new Error('Daily loss limit reached. No new trades today.');
+    if (rv) { rv.flags.reversed = true; await closeGroup(rv, `closed in profit to reverse: a stronger ${p.dir > 0 ? 'buy' : 'sell'} signal`); for (const id of rv.tradeIds) { try { const t = await broker.trade(id); if (t && t.state === 'OPEN') throw new Error('The current trade could not be closed, so the opposite trade was not placed.'); } catch (e) { if (/could not be closed/.test(e.message)) throw e; } } }
     const m = core.meta(sym), ids = [];
     const legs = p.half >= 1 ? [[p.half, p.tp1], [p.half, p.tp2]] : [[p.units, p.tp1]];
     let fill = null; const filled = [];
@@ -210,7 +212,7 @@ async function placeTrade(sym, seenEntry, auto) {
       try { const r = await broker.marketOrder(sym, p.dir * u, p.sl, tp, `EIO ${p.conf} ${p.dir > 0 ? 'buy' : 'sell'}`); ids.push(r.tradeId); filled.push(u); fill = fill ?? r.price; }
       catch (e) { if (!ids.length) throw e; noteErr('Second half not placed: ' + e.message); }
     }
-    if (PO) st.po.permits--;
+    if (PO && !rv) st.po.permits--; // a reversal swaps one position for another, so it doesn't use up a new slot
     const g = { id: crypto.randomBytes(6).toString('hex'), sym, dir: p.dir, ...(PO ? { mode: 'profit', margin: p.margin, po: PO, lockAt: p.lockAt, locked: false, peak: 0 } : {}), units: filled.reduce((a, u) => a + u, 0), entry: fill ?? p.entry, sl: p.sl, tp1: p.tp1, tp2: filled.length > 1 ? p.tp2 : p.tp1,
       riskAmt: p.riskAmt, conf: p.conf, strategy: p.strategy || 'trend', score: Math.round(p.score), plannedEntry: p.entry, spread: st.data[sym]?.liveSpread ?? null, riskPct: PO ? PO.margin * PO.disaster / 100 : settings.risk, why: p.why.slice(0, 3), warn: p.warn.slice(0, 3), tradeIds: ids, openedAt: Date.now(), beMoved: false, closed: false, flags: {}, auto: !!auto, pl: 0 };
     st.groups.push(g); save();
@@ -300,7 +302,7 @@ async function manageTrades() {
       g.R = g.riskAmt ? pl / g.riskAmt : null;
       g.closed = true; g.closedAt = Date.now(); g.pl = pl;
       const dis = g.mode === 'profit' && /disaster/.test(g.how || ''); // after a disaster stop: no rest for that market, and its slot is refilled straight away
-      if (g.mode === 'profit' && (pl > 0 || dis) && st.po) st.po.permits = Math.min(st.po.permits + 1, g.po.slots - core.groups().filter(x => x.mode === 'profit').length); // a profit frees its slot for a new trade
+      if (g.mode === 'profit' && (pl > 0 || dis) && st.po && !g.flags.reversed) st.po.permits = Math.min(st.po.permits + 1, g.po.slots - core.groups().filter(x => x.mode === 'profit').length); // a profit frees its slot for a new trade
       save();
       const how = g.mode === 'profit' ? ` (${g.how})` : g.flags.closedBy ? ` (${g.flags.closedBy})` : pl > 0 ? '' : ' — the stop loss did its job and kept the loss small';
       await notify(`Trade finished: ${m.name} ${pl >= 0 ? '+' : ''}${core.money(pl)}`, `Your ${g.dir > 0 ? 'BUY' : 'SELL'} is fully closed${how}.`, { sym: g.sym, kind: 'closed', dir: pl >= 0 ? 1 : -1 });
