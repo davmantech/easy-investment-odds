@@ -66,6 +66,7 @@ header{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;justify-cont
 .hstat{display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:13px}
 .pill{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:99px;background:var(--panel);border:1px solid var(--line);font-weight:600;white-space:nowrap}
 .pill.prac{border-color:var(--accent);color:var(--accent)}.pill.live{background:var(--down);color:#fff;border-color:var(--down)}
+.acctsw:not([hidden])~#envPill{display:none} /* the Demo / Real switch already shows which account this is */
 .acctsw{display:inline-flex;padding:3px;border-radius:999px;background:var(--steel);gap:2px}.acctsw button{min-height:34px;padding:0 16px;border:0;border-radius:999px;background:none;font-weight:700;color:var(--mute)}
 .acctsw button[aria-pressed="true"][data-acct="demo"]{background:var(--accent);color:#fff}.acctsw button[aria-pressed="true"][data-acct="real"]{background:var(--down);color:#fff}.acctsw button:disabled{opacity:.4}.pill.sim{border-color:var(--warn);color:var(--warn)}
 .dot{width:8px;height:8px;border-radius:50%;background:var(--mute)}.dot.on{background:var(--up);animation:pulse 2s infinite}
