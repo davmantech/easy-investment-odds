@@ -59,4 +59,17 @@ r=sim([100.6,101.2,101.1,101.15,101.05,100.5],{cutAt:64,cutKind:'morning'});ok(r
 { const lab=t=>new Date(t).toLocaleString('en-AU',{timeZone:'Australia/Adelaide',weekday:'short',hour:'numeric',minute:'2-digit'});
  for(const [when,t,want] of [['Tue 10:00 am',Date.UTC(2026,11,14,23,30),'Wed 8:35 am'],['Tue 6:40 am',Date.UTC(2026,11,14,20,10),'Tue 8:35 am'],['Sat 9:00 am',Date.UTC(2026,11,18,22,30),'Mon 8:35 am'],['Fri 11:00 pm',Date.UTC(2026,11,18,12,30),'Mon 8:35 am']]){
   const C=EIOCore({S:()=>({...set,tz:'Australia/Adelaide'}),st:{groups:[],data:{},openBySym:{}},now:()=>t});ok(lab(C.nextPeriodStart('EUR_USD'))===want,`next trading period from ${when}: ${lab(C.nextPeriodStart('EUR_USD'))} (want ${want})`)}}
+{ // new markets: stock indices, natural gas, Bitcoin
+ const C=EIOCore({S:()=>set,st:{groups:[],data:{},openBySym:{},fx:{AUD:.66,EUR:1.1}},now:()=>end});
+ ok(C.leverage('NAS100_USD')===20&&C.leverage('AU200_AUD')===20&&C.leverage('NATGAS_USD')===10&&C.leverage('BTC_USD')===2,'leverage: indices 20:1, natural gas 10:1, Bitcoin 2:1');
+ ok(C.kindOf('BTC_USD')!=='fx'&&C.kindOf('EUR_USD')==='fx','Bitcoin is not treated as a currency pair');
+ ok(C.quoteToUSD('AU200_AUD',8300)===.66&&C.quoteToUSD('DE30_EUR',20000)===1.1&&C.quoteToUSD('NAS100_USD',21000)===1,'Australia 200 and Germany 30 prices convert to US dollars');
+ ok(C.betKey('US30_USD',1)==='index'&&C.betKey('AU200_AUD',-1)==='index','stock indices count as one similar bet');
+ const C2=EIOCore({S:()=>set,st:{groups:[{id:'a',sym:'NAS100_USD',dir:1,tradeIds:['1']},{id:'b',sym:'US30_USD',dir:1,tradeIds:['2']}],data:{},openBySym:{}},now:()=>end});
+ ok(!!C2.sameBet('SPX500_USD',1),'with two index trades open, a third index trade is held back');
+ const AB=bars(3000,8300,.0004,11,t0);let ax=null;for(let k=2999;k>1000;k--){const x=E.analyze(AB.slice(0,k+1),{minRank:2,spread:1});if(x.last&&Math.abs(x.last.score)>=75){ax=x;break}}
+ const st3={groups:[],account:{...acct},fxUSD:.66,fx:{AUD:.66,EUR:1.1},data:{AU200_AUD:{a:ax,spread:1,liveSpread:1,pat:null}},openBySym:{},dayKey:'2026-12-17',po:{permits:4}};
+ const C3=EIOCore({S:()=>({...set,watch:['AU200_AUD'],strategy:'profit',po:{margin:10}}),st:st3,now:()=>end});const p3=C3.decide('AU200_AUD');
+ ok(p3&&p3.units>0&&p3.margin<=acct.balance*.10+1e-6&&p3.margin>acct.balance*.09,'a Profit-only Australia 200 trade is sized at about 10% of the balance (whole units, rounded down)',p3&&JSON.stringify({u:p3.units,m:p3.margin,a:p3.action}));
+}
 console.log(`unit3: ${pass} passed, ${fail} failed`);

@@ -20,7 +20,15 @@ const KNOWN={
  'AUD_USD':{name:'Aussie dollar / US dollar',unit:'Aussie dollars',lot:100000,base:.65,vol:.0005,fx:1,spread:.00016},
  'USD_CHF':{name:'US dollar / Swiss franc',unit:'US dollars',lot:100000,base:.88,vol:.0004,fx:1,spread:.0002},
  'USD_CAD':{name:'US dollar / Canadian dollar',unit:'US dollars',lot:100000,base:1.37,vol:.00035,fx:1,spread:.0002},
- 'NZD_USD':{name:'Kiwi dollar / US dollar',unit:'Kiwi dollars',lot:100000,base:.59,vol:.0005,fx:1,spread:.0002}};
+ 'NZD_USD':{name:'Kiwi dollar / US dollar',unit:'Kiwi dollars',lot:100000,base:.59,vol:.0005,fx:1,spread:.0002},
+ 'NAS100_USD':{name:'US Nasdaq 100',unit:'index units',lot:1,base:21000,vol:.0012,spread:1.5,lev:20,idx:1},
+ 'US30_USD':{name:'US Wall St 30',unit:'index units',lot:1,base:44000,vol:.001,spread:2.5,lev:20,idx:1},
+ 'SPX500_USD':{name:'US S&P 500',unit:'index units',lot:1,base:6000,vol:.001,spread:.5,lev:20,idx:1},
+ 'AU200_AUD':{name:'Australia 200',unit:'index units',lot:1,base:8300,vol:.0008,spread:1,lev:20,idx:1},
+ 'DE30_EUR':{name:'Germany 30',unit:'index units',lot:1,base:20000,vol:.001,spread:1.5,lev:20,idx:1},
+ 'NATGAS_USD':{name:'Natural gas',unit:'MMBtu',lot:10000,base:3.5,vol:.003,spread:.005,lev:10},
+ 'BTC_USD':{name:'Bitcoin',unit:'bitcoin',lot:1,base:100000,vol:.003,spread:80,lev:2,crypto:1}};
+const ADDED_MARKETS=['NAS100_USD','US30_USD','SPX500_USD','AU200_AUD','DE30_EUR','NATGAS_USD','BTC_USD'];
 // One-tap risk modes: each sets this bundle of safety settings. Changing any of them by hand makes the mode "Custom".
 const MODES={
  low:{label:'Low risk',risk:.5,dayLimit:1.5,maxOpen:1,alertRank:3,rebound:false,maxMarginPct:10,lossPause:2,maxPerDay:3},
@@ -53,7 +61,7 @@ function EIOCore(env){
  const S=()=>env.S(),st=env.st,now=()=>(env.now?env.now():Date.now());
  const tz=()=>S().tz||'Australia/Adelaide';
  function meta(sym){const k=KNOWN[sym]||{name:sym.replace('_','/'),unit:'units',base:100,vol:.0015};return {...k,sym,oil:!!k.oil||/WTI|BCO|OIL/.test(sym),fx:!!k.fx}}
- function quoteToUSD(sym,price){if(/_USD$/.test(sym))return 1;if(/^USD_/.test(sym))return 1/price;return null}
+ function quoteToUSD(sym,price){if(/_USD$/.test(sym))return 1;if(/^USD_/.test(sym))return 1/price;const q=sym.split('_')[1];return (st.fx&&st.fx[q])||null} /* e.g. Australia 200 is priced in AUD, Germany 30 in EUR */
  const dpOf=v=>v>=100?2:v>=10?3:4;
  const fp=(v,ref)=>v==null||isNaN(v)?'–':(+v).toLocaleString('en-AU',{minimumFractionDigits:dpOf(ref??v),maximumFractionDigits:dpOf(ref??v)});
  const ccy=()=>(st.account&&st.account.currency)||'AUD';
@@ -65,14 +73,15 @@ function EIOCore(env){
  function etParts(d){const p={};for(const x of new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',weekday:'short',day:'numeric',hour:'numeric',minute:'numeric',hourCycle:'h23'}).formatToParts(d||new Date(now())))p[x.type]=x.value;return {wd:p.weekday,day:+p.day,h:(+p.hour)%24,m:+p.minute}}
  function zParts(z,d){const p={};for(const x of new Intl.DateTimeFormat('en-US',{timeZone:z,weekday:'short',hour:'numeric',minute:'numeric',hourCycle:'h23'}).formatToParts(d||new Date(now())))p[x.type]=x.value;return {wd:p.weekday,m:((+p.hour)%24)*60+(+p.minute)}}
  // OANDA trading hours per kind of market (New York time unless noted); holidays not included
- function kindOf(sym){return sym==='BCO_USD'?'brent':(KNOWN[sym]&&KNOWN[sym].fx)||/^[A-Z]{3}_[A-Z]{3}$/.test(sym)&&!/^X|CO_/.test(sym)?'fx':'cme'}
+ function kindOf(sym){return sym==='BCO_USD'?'brent':(KNOWN[sym]?KNOWN[sym].fx:/^[A-Z]{3}_[A-Z]{3}$/.test(sym)&&!/^X|CO_/.test(sym))?'fx':'cme'}
  function symOpen(sym,d){const k=kindOf(sym);
   if(k==='fx'){const {wd,m}=zParts('America/New_York',d);if(wd==='Sat')return false;if(wd==='Sun')return m>=1025;if(wd==='Fri')return m<1019;return !(m>=1019&&m<1025)}
   if(k==='brent'){const {wd,m}=zParts('Europe/London',d);if(wd==='Sat')return false;if(wd==='Sun')return m>=1381;if(wd==='Fri')return m<1319&&!(m<61);
    if(m>=1319&&m<1325)return false;if(wd!=='Mon'&&m<61)return false;if(m>=1379)return false;return true}
   const {wd,m}=zParts('America/New_York',d);if(wd==='Sat')return false;if(wd==='Sun')return m>=1080;if(wd==='Fri')return m<1020;return !(m>=1020&&m<1080)}
  // Retail leverage limits in Australia (ASIC): 30:1 major FX, 20:1 minor FX and gold, 10:1 other commodities
- function leverage(sym){const majors=['EUR_USD','GBP_USD','USD_JPY','AUD_USD','USD_CHF','USD_CAD','NZD_USD'];return majors.includes(sym)?30:(KNOWN[sym]&&KNOWN[sym].fx)||sym==='XAU_USD'?20:10}
+// major indices 20:1, other commodities 10:1, crypto 2:1
+ function leverage(sym){if(KNOWN[sym]&&KNOWN[sym].lev)return KNOWN[sym].lev;const majors=['EUR_USD','GBP_USD','USD_JPY','AUD_USD','USD_CHF','USD_CAD','NZD_USD'];return majors.includes(sym)?30:(KNOWN[sym]&&KNOWN[sym].fx)||sym==='XAU_USD'?20:10}
  function marketOpen(d,sym){if(sym)return symOpen(sym,d);return (S().watch||['XAU_USD']).some(x=>symOpen(x,d))}
  // Next time the market opens (15-minute steps cover half-hour zones like Adelaide)
  function nextOpen(t,sym){t=t||now();let c=Math.ceil(t/3e5)*3e5;for(let k=0;k<4*24*12&&!marketOpen(new Date(c),sym);k++)c+=3e5;
@@ -130,8 +139,8 @@ function EIOCore(env){
  const isPO=()=>S().strategy==='profit';
  // trades that are really the same bet: currency pairs on the same side of the US dollar, metals, oil
  function betKey(sym,dir){const k=kindOf(sym),[a,b]=sym.split('_');if(k==='fx'||(KNOWN[sym]&&KNOWN[sym].fx)){const usdLong=a==='USD'?dir>0:b==='USD'?dir<0:null;return usdLong==null?null:usdLong?'USD up':'USD down'}
-  if(/^X(AU|AG|PT|PD)_/.test(sym))return 'metal';if(/^(WTICO|BCO)_/.test(sym))return 'oil';return null}
- const BET_MAX={'USD up':2,'USD down':2,metal:1,oil:1},BET_NAME={'USD up':'betting on a stronger US dollar','USD down':'betting on a weaker US dollar',metal:'in gold or silver',oil:'in oil'};
+  if(/^X(AU|AG|PT|PD)_/.test(sym))return 'metal';if(/^(WTICO|BCO)_/.test(sym))return 'oil';if(KNOWN[sym]&&KNOWN[sym].idx)return 'index';return null}
+ const BET_MAX={'USD up':2,'USD down':2,metal:1,oil:1,index:2},BET_NAME={'USD up':'betting on a stronger US dollar','USD down':'betting on a weaker US dollar',metal:'in gold or silver',oil:'in oil',index:'in stock indices'};
  const sameBet=(sym,dir)=>{const k=betKey(sym,dir);if(!k)return null;const n=groups().filter(g=>g.sym!==sym&&betKey(g.sym,g.dir)===k).length;return n>=BET_MAX[k]?{k,n}:null};
  const monthKey=()=>(st.dayKey||'').slice(0,7);
  const dayRoom=()=>st.account?st.account.balance*(isPO()?poOf(S()).net:S().dayLimit)/100+todayPL()+openLoss():0;
@@ -264,6 +273,6 @@ function EIOCore(env){
 
  return {nextPeriodStart,tdate,betKey,sameBet,rollLabel,reopenAfterBreak,leverage,symOpen,kindOf,nextOpen,isWeekendClose,openLabel,KNOWN,DEFAULT_SETTINGS,meta,quoteToUSD,fp,money,tloc,etParts,marketOpen,calendarRisk,sessions,sessionOf,hKey,hLab,WD,etWd,patterns,sigH,activity,hourNow,aiTime,usdStrength,groups,todayPL,openLoss,dayRoom,locked,decide,tapText,grade,RANK}
 }
-EIOCore.KNOWN=KNOWN;EIOCore.MODES=MODES;EIOCore.MODE_KEYS=MODE_KEYS;EIOCore.modeOf=modeOf;EIOCore.PO_DEFAULT=PO_DEFAULT;EIOCore.poOf=poOf;EIOCore.poTimes=poTimes;EIOCore.wallToUTC=wallToUTC;EIOCore.poCutsOn=poCutsOn;EIOCore.DEFAULT_SETTINGS=DEFAULT_SETTINGS;
+EIOCore.KNOWN=KNOWN;EIOCore.ADDED_MARKETS=ADDED_MARKETS;EIOCore.MODES=MODES;EIOCore.MODE_KEYS=MODE_KEYS;EIOCore.modeOf=modeOf;EIOCore.PO_DEFAULT=PO_DEFAULT;EIOCore.poOf=poOf;EIOCore.poTimes=poTimes;EIOCore.wallToUTC=wallToUTC;EIOCore.poCutsOn=poCutsOn;EIOCore.DEFAULT_SETTINGS=DEFAULT_SETTINGS;
 if(typeof module!=='undefined')module.exports=EIOCore;else root.EIOCore=EIOCore;
 })(typeof window!=='undefined'?window:globalThis);

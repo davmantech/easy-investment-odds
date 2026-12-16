@@ -316,7 +316,7 @@ footer{padding:16px max(3vw,14px) 40px;max-width:1440px;margin:0 auto;font-size:
   <p class="help">The reminder arrives every Monday morning; switch it on or off in the Profit &amp; loss panel. Easy Odds never withdraws money itself; you confirm the withdrawal in OANDA.</p>
  </div></details>
  <details class="grp" id="g-markets"><summary><b>Markets</b><span class="gs" id="gsMarkets"></span></summary><div class="gb">
-  <p class="help">Pick up to 10.</p><div class="checks" id="sWatch"></div>
+  <p class="help">Pick up to 20.</p><div class="checks" id="sWatch"></div>
  </div></details>
  <details class="grp" id="g-app"><summary><b>App &amp; display</b><span class="gs" id="gsApp"></span></summary><div class="gb">
   <div class="fgrid">
@@ -688,7 +688,7 @@ function groupSummaries(){riskWarning();const v=id=>$(id).value,c=id=>$(id).chec
 $('#mSet').addEventListener('input',groupSummaries);$('#mSet').addEventListener('change',groupSummaries);
 $('#mSet').addEventListener('toggle',e=>{if(e.target.classList&&e.target.classList.contains('grp')&&e.target.open)for(const g of document.querySelectorAll('#mSet .grp'))if(g!==e.target)g.open=false},true);
 function openSettingsAt(id){$('#bSet').click();for(const g of document.querySelectorAll('#mSet .grp'))g.open=g.id===id;setTimeout(()=>$('#'+id).scrollIntoView({block:'start'}),50)}
-$('#sYes').onclick=async()=>{const w=[...document.querySelectorAll('#sWatch input:checked')].map(i=>i.value);if(w.length>10){say('Pick up to 10 markets.');return}
+$('#sYes').onclick=async()=>{const w=[...document.querySelectorAll('#sWatch input:checked')].map(i=>i.value);if(w.length>20){say('Pick up to 20 markets.');return}
  try{await api('/api/settings',{risk:$('#sRisk').value,dayLimit:$('#sDay').value,maxOpen:$('#sMax').value,alertRank:$('#sGrade').value,maxMarginPct:+$('#sMarg').value||20,autoTrade:$('#sAuto').checked,targetDay:+$('#sTD').value||0,targetWeek:+$('#sTW').value||0,targetMonth:+$('#sTM').value||0,afterTarget:$('#sAfter').value,smartSize:$('#sSmart').checked,rebound:$('#sReb').checked,sweepPct:+$('#sSweep').value||50,weeklyReport:$('#sWR').checked,monthlyReport:$('#sMR').checked,maxPerDay:$('#sPerDay').value,lossPause:$('#sPause').value,goodSessions:$('#sGood').checked,summaryHour:$('#sSum').value,watch:w,tz:$('#sTz').value.trim()||'Australia/Adelaide'});{const z=$('#sZoom').value==='1';document.documentElement.classList.toggle('compact',z);try{localStorage.setItem('eio:compact',z?'1':'0')}catch(e){}drawChart()}$('#mSet').hidden=true;say('Saved.');setTimeout(load,1500)}catch(e){say(e.message)}};
 $('#mSet').addEventListener('click',async e=>{if(e.target.id!=='sResume')return;try{await api('/api/settings',{...D.settings,resume:true});$('#mSet').hidden=true;say('Auto-trading restarted.');setTimeout(load,1000)}catch(err){say(err.message)}});
 try{if(localStorage.getItem('eio:pDrop')==='1')$('#pDrop').open=true}catch(e){}

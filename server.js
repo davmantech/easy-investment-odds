@@ -27,6 +27,7 @@ const FILE = path.join(DATA, 'state.json');
 const saved = (() => { try { return JSON.parse(fs.readFileSync(FILE, 'utf8')); } catch (e) { return {}; } })();
 const settings = Object.assign({}, EIOCore.DEFAULT_SETTINGS, saved.settings || {});
 // one-time: add Brent crude oil to the watchlist (requested 7 Dec 2026)
+if (!settings.addedIndices) { for (const s of EIOCore.ADDED_MARKETS) if (!settings.watch.includes(s) && settings.watch.length < 20) settings.watch.push(s); settings.addedIndices = true; } // stock indices, natural gas and Bitcoin
 if (!settings.addedBrent) { if (!settings.watch.includes('BCO_USD') && settings.watch.length < 10) settings.watch.push('BCO_USD'); settings.addedBrent = true; }
 if ('stopAtTarget' in settings) { if (!saved.settings || saved.settings.afterTarget === undefined) settings.afterTarget = settings.stopAtTarget ? 'stop' : 'continue'; delete settings.stopAtTarget; }
 const st = { data: {}, ai: saved.ai || {}, groups: saved.groups || [], alerts: saved.alerts || [], last: saved.last || {}, lastAlert: saved.lastAlert || {},
@@ -98,6 +99,8 @@ async function refreshAccount() {
     const p = await broker.pricing([pair]); const m = p[pair]?.mid;
     if (m) st.fxUSD = pair.startsWith('USD_') ? 1 / m : m;
   }
+  // markets priced in AUD or EUR (Australia 200, Germany 30): their currency's value in US dollars, for sizing
+  if (settings.watch.some(s => /_(AUD|EUR)$/.test(s))) { try { const p = await broker.pricing(['AUD_USD', 'EUR_USD']); st.fx = { AUD: p.AUD_USD && p.AUD_USD.mid, EUR: p.EUR_USD && p.EUR_USD.mid }; } catch (e) {} }
 }
 
 // ---------- market refresh ----------
@@ -114,6 +117,8 @@ function mergeBars(old, recent) {
   return [...m.values()].sort((a, b) => a.t - b.t).slice(-10000);
 }
 async function refreshMarkets() {
+  // skip markets this OANDA account doesn't offer (one unknown market would make OANDA refuse the whole price request)
+  if (!st.instNames) { try { const inst = await broker.instruments(); const names = Object.keys(inst || {}); if (names.length) { st.instNames = names; const gone = settings.watch.filter(s => !names.includes(s)); if (gone.length) { settings.watch = settings.watch.filter(s => names.includes(s)); save(); log('not offered on this account, removed from the watchlist:', gone.join(', ')); } } } catch (e) {} }
   const list = settings.watch;
   let prices = {}; try { prices = await broker.pricing(list); } catch (e) { noteErr('Prices: ' + e.message); }
   for (const sym of list) {
@@ -163,7 +168,7 @@ async function research(sym) {
   const d = st.data[sym], m = core.meta(sym), L = d && d.a && d.a.last;
   const snap = L ? `Last price ${core.fp(d.a.s.c[d.a.n - 1])}. Technical score ${Math.round(L.score)} on a -100 (strong sell) to +100 (strong buy) scale. RSI ${L.rsi.toFixed(0)}, ADX ${L.adx.toFixed(0)}. 2-day support ${core.fp(L.sup)}, resistance ${core.fp(L.res)}.` : 'No technical snapshot yet.';
   const prompt = `You are a commodities and currency market analyst preparing an intraday-to-3-day outlook for ${m.name} (${sym.replace('_', '/')}). The current time is ${new Date().toISOString()}.
-Use web search to find the LATEST news (last 48 hours) and the scheduled economic calendar for the next 3 days. Consider whichever apply: US dollar and Treasury real yields, interest-rate differentials and central-bank policy for both currencies of a forex pair, inflation and jobs data, geopolitical risk, central-bank gold buying and ETF flows, OPEC+ decisions, oil inventories, supply disruptions, China demand, speculative positioning and seasonal factors.
+Use web search to find the LATEST news (last 48 hours) and the scheduled economic calendar for the next 3 days. Consider whichever apply: US dollar and Treasury real yields, interest-rate differentials and central-bank policy for both currencies of a forex pair, inflation and jobs data, geopolitical risk, central-bank gold buying and ETF flows, OPEC+ decisions, oil inventories, supply disruptions, company earnings and risk sentiment for stock indices, natural gas storage and weather, bitcoin ETF flows and crypto regulation, China demand, speculative positioning and seasonal factors.
 Technical snapshot from Easy Odds: ${snap}
 Reply with ONLY a JSON object, no other text:
 {"bias":"bullish"|"bearish"|"neutral","confidence":0-100,"summary":"max 50 words, plain English for a beginner","drivers":["up to 5 short points"],"risks":["up to 3 things that would prove the bias wrong"],"events":[{"name":"","when_utc":"YYYY-MM-DD HH:MM","impact":"high"|"medium"|"low"}]}
@@ -629,7 +634,7 @@ function stateJSON() {
   const po = { on: settings.strategy === 'profit', ...P, open: pol.length, permits: st.po ? st.po.permits : P.slots, pausedUntil: st.po && st.po.pausedUntil > Date.now() ? st.po.pausedUntil : 0, hold: !!(st.po && st.po.hold), rollLabel: core.rollLabel(), openPL: pol.reduce((a, g) => a + poUpl(g), 0) };
   return { po, month: st.month ? { pct: st.month.pct || 0, half: !!st.month.half, stopped: !!st.month.stopped } : null, board: board(), stratStats: st.stratStats || {}, stratPaused: st.stratPaused || {}, marketInfo, sweep, plan: targetPlan(), perf: performance(), auto, mock: MOCK, live: LIVE, news: !!process.env.ANTHROPIC_API_KEY, push: !!webpush, settings, account: acct, marketOpen: (MOCK && !process.env.MOCK_CLOSED) || core.marketOpen(), sessions: core.sessions(), lastUpdate: st.lastUpdate,
     others: (st.others || []).map(t => ({ ...t, name: core.meta(t.sym).name, unit: core.meta(t.sym).unit })), brokerOpen: (st.others || []).length + core.groups().reduce((a, g) => a + (g.live ? g.live.length : g.tradeIds.length), 0),
-    markets, groups: core.groups().map(tradeView), history: st.groups.filter(g => g.closed).sort((a, b) => (b.closedAt || 0) - (a.closedAt || 0)).slice(0, 100), alerts: st.alerts.slice(0, 50), errors: st.errors.slice(0, 5), known: Object.keys(EIOCore.KNOWN).map(k => ({ sym: k, name: EIOCore.KNOWN[k].name })) };
+    markets, groups: core.groups().map(tradeView), history: st.groups.filter(g => g.closed).sort((a, b) => (b.closedAt || 0) - (a.closedAt || 0)).slice(0, 100), alerts: st.alerts.slice(0, 50), errors: st.errors.slice(0, 5), known: Object.keys(EIOCore.KNOWN).filter(k => !st.instNames || st.instNames.includes(k)).map(k => ({ sym: k, name: EIOCore.KNOWN[k].name })) };
 }
 
 // ---------- http ----------
@@ -709,7 +714,7 @@ const server = http.createServer(async (req, res) => {
         if (['continue', 'halfTP', 'halfBoth'].includes(b.afterTarget)) settings.afterTarget = b.afterTarget; if (b.weeklyReport !== undefined) settings.weeklyReport = !!b.weeklyReport; if (b.monthlyReport !== undefined) settings.monthlyReport = !!b.monthlyReport;
         settings.goodSessions = b.goodSessions !== undefined ? !!b.goodSessions : settings.goodSessions; settings.summaryHour = Math.round(num(b.summaryHour, -1, 23, settings.summaryHour));
         if (b.resume) { st.pausedUntil = 0; st.haltUntil = 0; }
-        if (Array.isArray(b.watch)) { const w = [...new Set(b.watch.map(String).filter(s => EIOCore.KNOWN[s]))].slice(0, 10); if (w.length) settings.watch = w; }
+        if (Array.isArray(b.watch)) { const w = [...new Set(b.watch.map(String).filter(s => EIOCore.KNOWN[s] && (!st.instNames || st.instNames.includes(s))))].slice(0, 20); if (w.length) settings.watch = w; }
         if (typeof b.tz === 'string' && b.tz.length < 60) { try { new Intl.DateTimeFormat('en', { timeZone: b.tz }); settings.tz = b.tz; } catch (e) {} }
         save(); tick(true); return send(res, 200, { ok: true, settings });
       }
