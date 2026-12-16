@@ -585,9 +585,9 @@ function drawChart(){const cv=$('#chart');if(!cv)return;const box=cv.parentEleme
  const cw=Math.max(1,pw/N*.62);
  vis.forEach((b,i)=>{const col=b.c>=b.o?C.up:C.dn;g.strokeStyle=col;g.fillStyle=col;g.beginPath();g.moveTo(x(i),y(b.h));g.lineTo(x(i),y(b.l));g.stroke();const y1=y(Math.max(b.o,b.c)),y2=y(Math.min(b.o,b.c));g.fillRect(x(i)-cw/2,y1,cw,Math.max(1,y2-y1))});
  [[E1,C.acc],[E2,C.warn]].forEach(([E,col])=>{g.strokeStyle=col;g.lineWidth=1.6;g.beginPath();let on=false;for(let i=0;i<N;i++){const v=E[i];if(v==null||isNaN(v)){on=false;continue}on?g.lineTo(x(i),y(v)):g.moveTo(x(i),y(v));on=true}g.stroke()});
- g.textBaseline='middle';let lastY=-99;lv.sort((a,b)=>b[0]-a[0]);
- for(const [v,lab,col] of lv){if(v<lo||v>hi)continue;const yy=y(v);g.setLineDash([5,4]);g.strokeStyle=col;g.lineWidth=1.2;g.beginPath();g.moveTo(Lm,yy);g.lineTo(Lm+pw,yy);g.stroke();g.setLineDash([]);
-  const ly=Math.max(yy,lastY+16);lastY=ly;g.fillStyle=col;g.fillRect(Lm+pw+2,ly-9,Rm-4,17);g.fillStyle=col===C.ink?getComputedStyle(document.body).backgroundColor:'#fff';g.fillText(`${lab} ${fp(v,hi)}`.slice(0,W<520?13:18),Lm+pw+5,ly)}
+ g.textBaseline='middle';let lastY=-99;{const lb=all[all.length-1];if(lb)lv.push([lb[4],'',lb[4]>=lb[1]?C.up:C.dn,1])} /* current price line, always shown */lv.sort((a,b)=>b[0]-a[0]);
+ for(const [v,lab,col,cur] of lv){if(v<lo||v>hi)continue;const yy=y(v);g.setLineDash(cur?[2,3]:[5,4]);g.strokeStyle=col;g.lineWidth=cur?1:1.2;g.beginPath();g.moveTo(Lm,yy);g.lineTo(Lm+pw,yy);g.stroke();g.setLineDash([]);
+  const ly=Math.max(yy,lastY+16);lastY=ly;g.fillStyle=col;g.fillRect(Lm+pw+2,ly-9,Rm-4,17);g.fillStyle=col===C.ink?getComputedStyle(document.body).backgroundColor:'#fff';g.fillText((cur?fp(v,hi):`${lab} ${fp(v,hi)}`).slice(0,W<520?13:18),Lm+pw+5,ly)}
  g.fillStyle=C.acc;g.fillText('EMA20',Lm+6,T+8);g.fillStyle=C.warn;g.fillText('EMA50',Lm+56,T+8);
  { const mk=(D&&D.markets||[]).find(q=>q.sym===st.sel);if(mk){const f0=g.font,a0=g.textAlign;g.font='700 13px Inter,system-ui,sans-serif';g.textAlign='right';const lt=`${mk.name} · ${st.tf}`,lw2=g.measureText(lt).width;g.fillStyle=getComputedStyle(cv.parentElement).backgroundColor;g.globalAlpha=.85;g.fillRect(Lm+pw-lw2-10,T-2,lw2+8,20);g.globalAlpha=1;g.fillStyle=C.ink;g.fillText(lt,Lm+pw-6,T+8);g.font=f0;g.textAlign=a0}} /* which market this chart shows, top right */
  const marks=[];if(st.tf==='15m'){const ix=new Map(vis.map((b,i)=>[b.t,i]));for(const [t,dir,R,kind] of x0.chart.marks){const i=ix.get(t);if(i==null)continue;const b=vis[i],up=dir>0,yy=up?y(b.l)+12:y(b.h)-12;
