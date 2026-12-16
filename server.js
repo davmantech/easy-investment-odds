@@ -33,7 +33,8 @@ const st = { data: {}, ai: saved.ai || {}, groups: saved.groups || [], alerts: s
   cash: saved.cash || [], lastTxn: saved.lastTxn ?? null, dayStartAt: saved.dayStartAt || 0,
   sweep: saved.sweep || null,
   spreadSeen: saved.spreadSeen || {},
-  po: saved.po || null, month: saved.month || {}, manual: saved.manual || [], others: saved.others || [], subs: saved.subs || [], targetsHit: saved.targetsHit || {}, pausedUntil: saved.pausedUntil || 0, haltUntil: saved.haltUntil || 0, summaryDay: saved.summaryDay || null, dayKey: saved.dayKey || null, dayStart: saved.dayStart ?? null, account: null, fxUSD: null, lastUpdate: 0, lastBars: 0, errors: [] };
+  po: saved.po ? { ...saved.po, rest: {} } : null, // no resting after a disaster stop any more
+  month: saved.month || {}, manual: saved.manual || [], others: saved.others || [], subs: saved.subs || [], targetsHit: saved.targetsHit || {}, pausedUntil: saved.pausedUntil || 0, haltUntil: saved.haltUntil || 0, summaryDay: saved.summaryDay || null, dayKey: saved.dayKey || null, dayStart: saved.dayStart ?? null, account: null, fxUSD: null, lastUpdate: 0, lastBars: 0, errors: [] };
 const secret = process.env.EIO_SECRET || saved.secret || crypto.randomBytes(32).toString('hex');
 let vapid = (process.env.EIO_VAPID ? JSON.parse(process.env.EIO_VAPID) : null) || saved.vapid || null;
 if (webpush) { if (!vapid) vapid = webpush.generateVAPIDKeys(); webpush.setVapidDetails('mailto:' + (process.env.CONTACT_EMAIL || 'owner@example.com'), vapid.publicKey, vapid.privateKey); }
@@ -260,6 +261,7 @@ async function manageTrades() {
     g.live = open.filter(t => g.tradeIds.includes(t.id)).map(t => ({ id: t.id, units: t.units, upl: t.upl + (t.fin || 0), fin: t.fin || 0, sl: t.sl, tp: t.tp, margin: t.margin })); // profit/loss includes overnight financing
     if (g.mode === 'profit' && alive.length) {
       const NP = EIOCore.poOf(settings); // current settings apply to open trades too (a lock already set is never loosened)
+      if (!g.locked && g.po && g.po.disaster !== NP.disaster) { const lev = core.leverage(g.sym), ns = g.entry * (1 - g.dir * NP.disaster / 100 / lev); try { await broker.setStop(alive[0], g.sym, ns); g.sl = ns; g.po = { ...g.po, disaster: NP.disaster }; g.riskAmt = g.margin * NP.disaster / 100; save(); } catch (e) { noteErr(`Moving the ${m.name} disaster stop: ${e.message}`); } } // open trades move to the new disaster stop
       const upl = g.live.reduce((a, t) => a + (t.upl || 0), 0), lockAmt = g.margin * NP.lock / 100;
       g.peak = Math.max(g.peak || 0, upl);
       // profit lock: at +lock% the stop moves to +lock%; after that it trails `trail`% behind the best profit (in 0.5% steps)
@@ -297,8 +299,8 @@ async function manageTrades() {
       else g.how = g.flags.closedBy || g.exits.map(x => near(x.price, g.tp2) || near(x.price, g.tp1) ? 'target' : g.beMoved && near(x.price, g.entry) ? 'stop at entry' : near(x.price, g.sl) ? 'stop loss' : 'other').join(' + ');
       g.R = g.riskAmt ? pl / g.riskAmt : null;
       g.closed = true; g.closedAt = Date.now(); g.pl = pl;
-      if (g.mode === 'profit' && pl < 0 && st.po && /disaster/.test(g.how || '')) { st.po.rest = st.po.rest || {}; st.po.rest[g.sym] = nextCutAfter(Date.now()); } // rest that market until the next profit-close time
-      if (g.mode === 'profit' && pl > 0 && st.po) st.po.permits = Math.min(st.po.permits + 1, g.po.slots - core.groups().filter(x => x.mode === 'profit').length); // a profit frees its slot for a new trade
+      const dis = g.mode === 'profit' && /disaster/.test(g.how || ''); // after a disaster stop: no rest for that market, and its slot is refilled straight away
+      if (g.mode === 'profit' && (pl > 0 || dis) && st.po) st.po.permits = Math.min(st.po.permits + 1, g.po.slots - core.groups().filter(x => x.mode === 'profit').length); // a profit frees its slot for a new trade
       save();
       const how = g.mode === 'profit' ? ` (${g.how})` : g.flags.closedBy ? ` (${g.flags.closedBy})` : pl > 0 ? '' : ' — the stop loss did its job and kept the loss small';
       await notify(`Trade finished: ${m.name} ${pl >= 0 ? '+' : ''}${core.money(pl)}`, `Your ${g.dir > 0 ? 'BUY' : 'SELL'} is fully closed${how}.`, { sym: g.sym, kind: 'closed', dir: pl >= 0 ? 1 : -1 });

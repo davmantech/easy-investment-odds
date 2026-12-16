@@ -39,10 +39,10 @@ const pct=(g,price)=>{const lev={EUR_USD:30,GBP_USD:30,AUD_USD:30,XAU_USD:20,WTI
  check(s.groups.some(g=>['EUR_USD','GBP_USD'].includes(g.sym)),'after the 8:29–8:35 currency break, currency trades reopen',`open ${s.groups.map(g=>g.sym).join(',')}`);
  // P6 disaster stop on AUD
  const ga2=s.groups.find(g=>g.sym==='AUD_USD');const permBefore=s.po.permits,openBefore=s.groups.map(g=>g.sym).join(',');
- await adv();await ctl({cmd:'price',sym:'AUD_USD',p:pct(ga2)(-26)});await tick();s=await state();h=s.history.find(x=>x.id===ga2.id);
- check(h&&/disaster/.test(h.how),'disaster stop at −25% of the committed money',h&&`${h.how} ${h.pl.toFixed(0)}`);
- await adv(1);await tick();s=await state();check(!s.groups.some(g=>g.sym==='AUD_USD'),'after a disaster stop, that market rests instead of reopening straight away',`permits ${permBefore} -> ${s.po.permits}; open before ${openBefore}, now ${s.groups.map(g=>g.sym).join(',')}`);
- // P5 safety net (2 positions open here, so the test lowers the net to 4% of the balance; each falls 22%, inside the 25% disaster stop)
+ await adv();await ctl({cmd:'price',sym:'AUD_USD',p:pct(ga2)(-51)});await tick();s=await state();h=s.history.find(x=>x.id===ga2.id);
+ check(h&&/disaster/.test(h.how),'disaster stop at −50% of the committed money',h&&`${h.how} ${h.pl.toFixed(0)}`);
+ await adv(1);await tick();s=await state();check(s.groups.some(g=>g.sym==='AUD_USD'&&g.id!==ga2.id),'after a disaster stop, trading continues: that market can reopen and its slot is refilled straight away',`permits ${permBefore} -> ${s.po.permits}; open before ${openBefore}, now ${s.groups.map(g=>g.sym).join(',')}`);
+ // P5 safety net (the test lowers the net to 4% of the balance; each falls 22%, inside the 50% disaster stop)
  await api('/api/mock-po',{net:4});
  for(const g of s.groups)await ctl({cmd:'price',sym:g.sym,p:pct(g)(-22)});
  await adv();await tick();await adv(1);await tick();s=await state();

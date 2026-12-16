@@ -9,7 +9,7 @@ const LIVE=process.env.HARNESS_ENV==='live';
  const g=s.groups.find(x=>x.tradeIds.includes(String(o1.id)));
  if(!LIVE){check(!g&&s.others.some(t=>t.id===String(o1.id)),'Demo: your OANDA trade is left alone, as before');return}
  check(g&&g.adopted&&g.mode==='profit','Real: your OANDA trade is taken over as a Profit-only trade',JSON.stringify(s.others));
- check(g&&Math.abs(g.sl-g.entry*(1-.25/30))<1e-6,'it gets the −25% disaster stop at OANDA',g&&[g.sl,g.entry]);
+ check(g&&Math.abs(g.sl-g.entry*(1-.5/30))<1e-6,'it gets the −50% disaster stop at OANDA',g&&[g.sl,g.entry]);
  check(!s.others.some(t=>t.id===String(o1.id)),'it no longer shows as an outside trade');
  check(s.alerts.some(a=>/took over your BUY Euro/.test(a.title)),'you get an alert saying so',s.alerts[0]&&s.alerts[0].title);
  await ctl({cmd:'price',sym:'EUR_USD',p:g.entry*(1+12/100/30)});await adv(1);await tick();s=await state();const g2=s.groups.find(x=>x.id===g.id);

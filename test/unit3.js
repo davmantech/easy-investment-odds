@@ -43,7 +43,7 @@ const D=(x,sym='EUR_USD')=>({a:x,spread:.00014,liveSpread:.00014,pat:null});
 // High mode is 1% now
 ok(EIOCore.MODES.high.risk===1,'High risk mode uses 1% per trade');
 // 3) Profit-only settings and replay limits
-const P=EIOCore.poOf({po:{disaster:50}});ok(P.disaster===25&&P.maxDays===3&&P.weekendClose,'Profit-only: disaster stop -25%, 3-day limit, weekend rule');
+const P=EIOCore.poOf({po:{disaster:25}});ok(P.disaster===50&&P.maxDays===3&&P.weekendClose,'Profit-only: disaster stop -50%, 3-day limit, weekend rule');
 const src=fs.readFileSync(APP+'engine.js','utf8').replace('G.EIO={','G.EIO={profitSim,');const ctx={module:{},globalThis:{}};vm.createContext(ctx);vm.runInContext(src,ctx);const PS=ctx.module.exports.profitSim;
 function sim(path,opt={}){const n=62+path.length+2,o=[],h=[],l=[],c=[],bs=[],sc=[],ob=[];let t=Date.UTC(2026,11,9,1,0);
  for(let i=0;i<n;i++){const p=i<=61?100:(path[i-62]??path[path.length-1]),pv=i<=61?100:(path[i-63]??100);o.push(pv);c.push(p);h.push(Math.max(p,pv));l.push(Math.min(p,pv));if(opt.gapAt===i)t+=2.5*864e5;bs.push({t});t+=9e5;sc.push(null);ob.push({ob:null,os:null})}sc[60]={score:90};
