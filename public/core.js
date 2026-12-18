@@ -65,7 +65,7 @@ function EIOCore(env){
  const dpOf=v=>v>=100?2:v>=10?3:4;
  const fp=(v,ref)=>v==null||isNaN(v)?'–':(+v).toLocaleString('en-AU',{minimumFractionDigits:dpOf(ref??v),maximumFractionDigits:dpOf(ref??v)});
  const ccy=()=>(st.account&&st.account.currency)||'AUD';
- const money=v=>v==null||isNaN(v)?'–':(v<0?'−':'')+ccy()+' '+Math.abs(v).toLocaleString('en-AU',{maximumFractionDigits:0});
+ const money=v=>v==null||isNaN(v)?'–':(v<0?'−':'')+ccy()+' '+Math.abs(v).toLocaleString('en-AU',{minimumFractionDigits:2,maximumFractionDigits:2});
  const tloc=t=>new Date(t).toLocaleString('en-AU',{timeZone:tz(),weekday:'short',hour:'2-digit',minute:'2-digit'});
  const tdate=t=>{const d=new Date(t),y=o=>d.toLocaleString('en-AU',{timeZone:tz(),...o});return `${y({weekday:'short'})} ${y({day:'numeric',month:'short'})}${y({year:'numeric'})!==new Date(now()).toLocaleString('en-AU',{timeZone:tz(),year:'numeric'})?' '+y({year:'numeric'}):''}, ${y({hour:'numeric',minute:'2-digit'})}`}; /* e.g. Thu 10 Dec, 2:40 pm */
 

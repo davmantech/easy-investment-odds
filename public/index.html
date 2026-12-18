@@ -410,7 +410,7 @@ function renderHero(){if(!D.marketOpen&&!D.mock&&!(D.account&&D.account.locked))
  h.innerHTML=`<div class="status st-${top[0]}"><div class="stop"><span class="sic" aria-hidden="true">${ic}</span><div><h2>${esc(top[1])}</h2><p>${esc(top[2])}</p></div>${best?`<button data-go="${esc(best.sym)}">Show ${esc(best.name)}</button>`:''}</div>
  <details class="slist" id="stDrop" ${open?'open':''}><summary>What each market is waiting for <span class="mute small">${Object.entries(cnt).map(([k,v])=>`${v} ${lab[k]}`).join(' · ')}</span></summary>${rows.map(row).join('')}</details></div>`;
  $('#stDrop').addEventListener('toggle',e=>{try{localStorage.setItem('eio:stOpen',e.target.open?'1':'0')}catch(x){}})}
-const money2=v=>v==null||isNaN(v)?'–':(v<0?'−':'')+money(0).replace(/\s*0$/,'')+' '+Math.abs(v).toLocaleString('en-AU',{minimumFractionDigits:2,maximumFractionDigits:2}); /* open trades: two decimals */
+const money2=v=>v==null||isNaN(v)?'–':(v<0?'−':'')+money(0).replace(/\s*[\d.,]+$/,'')+' '+Math.abs(v).toLocaleString('en-AU',{minimumFractionDigits:2,maximumFractionDigits:2}); /* open trades: two decimals */
 function renderTrades(){const money=money2;const g=D.groups,o=D.others||[];$('#tradesCard').hidden=!g.length&&!o.length;if(!g.length&&!o.length)return;
  $('#trades').innerHTML=g.map(x=>{const m=mk(x.sym)||{name:x.sym,unit:'units'},upl=(x.live||[]).reduce((a,t)=>a+t.upl,0),left=(x.live&&x.live.length)?x.live.reduce((a,t)=>a+Math.abs(t.units),0):x.units;
   const v=x.volume||{units:left,unit:m.unit};
