@@ -115,12 +115,26 @@ function mergeBars(old, recent) {
   const m = new Map(old.map(b => [b.t, b])); for (const b of recent) m.set(b.t, b);
   return [...m.values()].sort((a, b) => a.t - b.t).slice(-10000);
 }
+// After the analysis, keep only what decisions, the screens and the charts use: the summaries, the hourly and 4-hour
+// candles, and the last KEEP_BARS 15-minute candles with their scores. The full per-candle working arrays for ~3 months
+// (about 15 MB per market) are let go, so the server stays well inside its memory.
+const KEEP_BARS = 300; // the chart shows 200; the 24-hour change looks back 96
+function slim(a) {
+  const n = a.n, s0 = Math.max(0, n - KEEP_BARS), cut = x => Array.isArray(x) ? x.slice(s0) : x;
+  const s = {}; for (const k of Object.keys(a.s)) s[k] = cut(a.s[k]);
+  const H1 = { bars: a.H1.bars }, H4 = { bars: a.H4.bars }; // hourly candles are still used for patterns and the US dollar check
+  return { ...a, n: n - s0, s, bars: cut(a.bars), e20: cut(a.e20), e50: cut(a.e50), scores: cut(a.scores), H1, H4,
+    reb: a.reb ? { last: a.reb.last, bt: a.reb.bt } : a.reb };
+}
+// how many markets download at once (OANDA allows far more; this keeps the server's load gentle)
+const FETCH_AT_ONCE = 4;
 async function refreshMarkets() {
   // skip markets this OANDA account doesn't offer (one unknown market would make OANDA refuse the whole price request)
   if (!st.instNames) { try { const inst = await broker.instruments(); const names = Object.keys(inst || {}); if (names.length) { st.instNames = names; const gone = settings.watch.filter(s => !names.includes(s)); if (gone.length) { settings.watch = settings.watch.filter(s => names.includes(s)); save(); log('not offered on this account, removed from the watchlist:', gone.join(', ')); } } } catch (e) {} }
   const list = settings.watch;
   let prices = {}; try { prices = await broker.pricing(list); } catch (e) { noteErr('Prices: ' + e.message); }
-  for (const sym of list) {
+  // several markets download at the same time; each one's analysis still runs on its own (it doesn't wait on the network)
+  const one = async sym => {
     const d = st.data[sym] || (st.data[sym] = {});
     try {
       let bars;
@@ -143,8 +157,8 @@ async function refreshMarkets() {
       d.liveSpread = openNow && pr ? pr.spread : null; if (pr && pr.mid) { d.px = pr.mid; d.pxAt = Date.now(); }
       d.spread = st.spreadSeen[sym] || (EIOCore.KNOWN[sym] && EIOCore.KNOWN[sym].spread) || (pr ? pr.spread : 0);
       const P = EIOCore.poOf(settings);
-      d.a = E.analyze(bars, { minRank: 2, spread: d.spread || 0, revRelax: sym === 'XAU_USD', htf: d.htf, po: { ...P, lev: core.leverage(sym), rebound: !!settings.rebound, reversal: settings.reversal !== false, tzMin, cutIn } });
-      d.pat = core.patterns(d.a); d.err = null; d.ts = Date.now();
+      const full = E.analyze(bars, { minRank: 2, spread: d.spread || 0, revRelax: sym === 'XAU_USD', htf: d.htf, po: { ...P, lev: core.leverage(sym), rebound: !!settings.rebound, reversal: settings.reversal !== false, tzMin, cutIn } });
+      d.pat = core.patterns(full); d.a = slim(full); d.err = null; d.ts = Date.now();
       d.failSince = null;
     } catch (e) {
       // keep showing the last good prices; only raise the alarm if it keeps failing
@@ -153,14 +167,16 @@ async function refreshMarkets() {
       if (!d.a) { d.err = `${name}: ${why}. Retrying…`; }
       if (!d.a || Date.now() - d.failSince > 10 * 6e4) noteErr(`${name}: ${why} (still retrying)`); else log('temporary', sym, e.message);
     }
-  }
+  };
+  const queue = [...list];
+  await Promise.all(Array.from({ length: Math.min(FETCH_AT_ONCE, queue.length) }, async () => { while (queue.length) await one(queue.shift()); }));
   for (const k of Object.keys(st.data)) if (!list.includes(k)) delete st.data[k];
   core.usdStrength();
   st.lastBars = Date.now();
 }
 
 // ---------- news research (Claude) ----------
-const researching = {};
+const researching = {}, researchTried = {};
 async function research(sym) {
   const key = process.env.ANTHROPIC_API_KEY; if (!key || researching[sym]) return;
   researching[sym] = true;
@@ -562,7 +578,11 @@ async function tick(force) {
         const fresh = settings.watch.filter(sym => isFresh(sym) || ready(sym)).sort((a, b) => prio(b) - prio(a)); // best expected payoff first
         for (const sym of settings.watch) if (!fresh.includes(sym)) markSeen(sym);
         for (const sym of fresh) {
-          const ai = st.ai[sym]; if (process.env.ANTHROPIC_API_KEY && (!ai || Date.now() - ai.ts > 36e5)) await research(sym);
+          // news check runs in the background so open trades keep being managed meanwhile; this market waits for it
+          // (a check that failed isn't retried for 10 minutes, so a broken news check never blocks trading)
+          const ai = st.ai[sym]; if (researching[sym]) continue;
+          if (process.env.ANTHROPIC_API_KEY && (!ai || Date.now() - ai.ts > 36e5) && !(researchTried[sym] > Date.now() - 10 * 6e4)) {
+            researchTried[sym] = Date.now(); research(sym).then(() => { if (st.ai[sym] && st.ai[sym].ts >= researchTried[sym]) delete researchTried[sym]; tick(); }); continue; }
           core.decide(sym); const isNew = isFresh(sym), again = !isNew && ready(sym); markSeen(sym); if (!isNew && !again) continue;
           const la = st.lastAlert[sym], p = st.data[sym].plan, m = core.meta(sym);
           if (again) { // reopening a still-good opportunity: quietly, no repeat alerts
