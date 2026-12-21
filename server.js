@@ -633,6 +633,8 @@ function tradeView(g) {
   let atRisk = 0; if (q && usdPer) for (const t of (live || [{ units: g.dir * units, sl: g.beMoved ? g.entry : g.sl }])) { const sl = t.sl ?? g.sl; atRisk += Math.max(0, g.dir * (g.entry - sl)) * Math.abs(t.units) * (core.quoteToUSD(g.sym, sl) || q) / usdPer; }
   return { ...g, volume: { units, lots: m.lot ? units / m.lot : null, unit: m.unit }, value, margin, atRisk, price };
 }
+// the version shown at the top right of the app: the GitHub commit Render deployed (Render sets RENDER_GIT_COMMIT), else package.json's version
+const VERSION = (process.env.RENDER_GIT_COMMIT || '').slice(0, 7) || require('./package.json').version;
 function stateJSON() {
   const markets = settings.watch.map(sym => {
     const d = st.data[sym] || {}, m = core.meta(sym), a = d.a, p = d.plan;
@@ -654,7 +656,7 @@ function stateJSON() {
   const marketInfo = { open: mOpen, nextOpen: nOpen, nextOpenLabel: nOpen ? core.openLabel(nOpen) : null, weekend: !mOpen && core.isWeekendClose() };
   const P = EIOCore.poOf(settings), pol = poGroups();
   const po = { on: settings.strategy === 'profit', ...P, open: pol.length, permits: st.po ? st.po.permits : P.slots, pausedUntil: st.po && st.po.pausedUntil > Date.now() ? st.po.pausedUntil : 0, hold: !!(st.po && st.po.hold), rollLabel: core.rollLabel(), openPL: pol.reduce((a, g) => a + poUpl(g), 0) };
-  return { po, month: st.month ? { pct: st.month.pct || 0, half: !!st.month.half, stopped: !!st.month.stopped } : null, board: board(), stratStats: st.stratStats || {}, stratPaused: st.stratPaused || {}, marketInfo, sweep, plan: targetPlan(), perf: performance(), auto, mock: MOCK, live: LIVE, news: !!process.env.ANTHROPIC_API_KEY, push: !!webpush, settings, account: acct, marketOpen: (MOCK && !process.env.MOCK_CLOSED) || core.marketOpen(), sessions: core.sessions(), lastUpdate: st.lastUpdate,
+  return { po, month: st.month ? { pct: st.month.pct || 0, half: !!st.month.half, stopped: !!st.month.stopped } : null, board: board(), stratStats: st.stratStats || {}, stratPaused: st.stratPaused || {}, marketInfo, sweep, plan: targetPlan(), perf: performance(), auto, mock: MOCK, live: LIVE, version: VERSION, news: !!process.env.ANTHROPIC_API_KEY, push: !!webpush, settings, account: acct, marketOpen: (MOCK && !process.env.MOCK_CLOSED) || core.marketOpen(), sessions: core.sessions(), lastUpdate: st.lastUpdate,
     others: (st.others || []).map(t => ({ ...t, name: core.meta(t.sym).name, unit: core.meta(t.sym).unit })), brokerOpen: (st.others || []).length + core.groups().reduce((a, g) => a + (g.live ? g.live.length : g.tradeIds.length), 0),
     markets, groups: core.groups().map(tradeView), history: st.groups.filter(g => g.closed).sort((a, b) => (b.closedAt || 0) - (a.closedAt || 0)).slice(0, 100), alerts: st.alerts.slice(0, 50), errors: st.errors.slice(0, 5), known: Object.keys(EIOCore.KNOWN).filter(k => !st.instNames || st.instNames.includes(k)).map(k => ({ sym: k, name: EIOCore.KNOWN[k].name })) };
 }

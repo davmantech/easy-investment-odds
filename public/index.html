@@ -62,7 +62,7 @@ input,select{min-height:44px;padding:6px 10px;border-radius:10px;border:1px soli
 <div id="app" hidden>
 <style>
 header{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;justify-content:space-between;padding:12px max(3vw,14px);padding-top:max(12px,env(safe-area-inset-top));background:var(--steel);border-bottom:1px solid var(--line)}
-.brand{display:flex;align-items:center;gap:10px}.brand h1{font-size:21px}
+header{position:relative}.appver{position:absolute;top:max(2px,calc(env(safe-area-inset-top) - 10px));right:max(3vw,14px);font-size:11px;color:var(--mute);font-variant-numeric:tabular-nums}@media(min-width:760px){.appver{position:static;align-self:flex-end;margin:0 0 3px 2px}}.brand{display:flex;align-items:center;gap:10px}.brand h1{font-size:21px}
 .hstat{display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:13px}
 .pill{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:99px;background:var(--panel);border:1px solid var(--line);font-weight:600;white-space:nowrap}
 .pill.prac{border-color:var(--accent);color:var(--accent)}.pill.live{background:var(--down);color:#fff;border-color:var(--down)}
@@ -77,7 +77,7 @@ header{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;justify-cont
 .banner{padding:10px max(3vw,14px);font-weight:600;background:var(--down);color:#fff}
 </style>
 <header>
- <div class="brand"><svg width="32" height="32" viewBox="0 0 34 34" aria-hidden="true"><rect width="34" height="34" rx="8" fill="currentColor"/><path d="M6 24l7-8 5 5 10-12" stroke="var(--bg)" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/><circle cx="28" cy="9" r="3" fill="var(--up)"/></svg><h1>Easy Investment Odds</h1></div>
+ <div class="brand"><svg width="32" height="32" viewBox="0 0 34 34" aria-hidden="true"><rect width="34" height="34" rx="8" fill="currentColor"/><path d="M6 24l7-8 5 5 10-12" stroke="var(--bg)" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/><circle cx="28" cy="9" r="3" fill="var(--up)"/></svg><h1>Easy Investment Odds</h1><span id="appVer" class="appver" title="App version: the update Render is running"></span></div>
  <div class="hstat"><div class="acctsw" id="acctSw" role="group" aria-label="Account: Demo or Real" hidden><button data-acct="demo">Demo</button><button data-acct="real">Real</button></div><span class="pill" id="envPill"></span><span class="pill"><span class="dot" id="dot"></span><span id="feed"></span></span><span class="pill" id="sess"></span></div>
  <div class="row"><button id="bRefresh">Refresh</button><button id="bPush">Turn on phone alerts</button><button id="bSet" class="pri">Settings</button></div>
 </header>
@@ -360,7 +360,7 @@ var start=function(){$('#login').hidden=true;$('#app').hidden=false;loadAccts();
 
 /* ---------- render ---------- */
 const mk=sym=>D.markets.find(m=>m.sym===sym);
-function render(){renderTop();renderMode();renderAuto();renderHero();renderTrades();renderWatch();renderDetail();renderLower()}
+function render(){{const v=$('#appVer');if(v)v.textContent=D.version?'v '+D.version:''}renderTop();renderMode();renderAuto();renderHero();renderTrades();renderWatch();renderDetail();renderLower()}
 function renderTop(){const a=D.account;
  $('#envPill').className='pill '+(D.mock?'sim':D.live?'live':'prac');$('#envPill').textContent=D.mock?'Simulator (fake money)':D.live?'LIVE ACCOUNT — real money':'Practice account (no real money)';
  $('#dot').className='dot'+(D.marketOpen||D.mock?' on':'');const MI=D.marketInfo||{},nOpen=D.markets.filter(m=>m.open).length;$('#feed').textContent=D.mock?'Watching markets 24/7':!D.marketOpen?`Markets closed · opens ${MI.nextOpenLabel||''}`:nOpen<D.markets.length?`${nOpen} of ${D.markets.length} markets open`:'All markets open · watching 24/7';
