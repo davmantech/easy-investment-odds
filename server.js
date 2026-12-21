@@ -214,13 +214,21 @@ async function placeTrade(sym, seenEntry, auto) {
     if (seenEntry && Math.abs(p.entry - seenEntry) > .3 * p.risk) throw new Error('The price has moved since you looked. Please review the new plan and tap again.');
     const rv = p.reverse ? core.groups().find(g => g.id === p.reverse && g.sym === sym && g.dir === -p.dir) : null; // reversing: the current trade is in profit and this opposite signal is stronger
     const ad = p.add ? core.groups().find(g => g.id === p.add && g.sym === sym && g.dir === p.dir) : null; // adding: the current trade is losing and this same-direction signal is stronger
-    if (core.groups().some(g => g.sym === sym && g !== rv && g !== ad)) throw new Error(ad ? 'Easy Odds already has 2 trades on this market, the most it holds.' : 'Easy Odds already has a trade on this market. It only holds a second one when the first is losing and a stronger signal appears.');
+    const hd = p.hedge ? core.groups().find(g => g.id === p.hedge && g.sym === sym && g.dir === -p.dir) : null; // Profit-only: the current trade is losing and this opposite signal is stronger: it stays open
+    if (hd && st.account && st.account.hedging === false) throw new Error('Your OANDA account has hedging off, so an opposite trade would close the losing one instead of opening next to it.');
+    if (core.groups().some(g => g.sym === sym && g !== rv && g !== ad && g !== hd)) throw new Error(ad ? 'Easy Odds already has 2 trades on this market, the most it holds.' : 'Easy Odds already has a trade on this market. It only holds a second one when the first is losing and a stronger signal appears.');
     if (st.account && st.account.hedging === false && (st.others || []).some(t => t.sym === sym && Math.sign(t.units) === -p.dir)) throw new Error('Your OANDA account has hedging off, so this trade would close your own opposite trade on this market instead of opening a new one.');
     { const sb = core.sameBet(sym, p.dir); if (sb) throw new Error('A similar trade is already open, so this would double the same bet.'); }
-    const PO = p.mode === 'profit' ? p.po : null;
+    const PO = p.mode === 'profit' ? p.po : null; let bonus = false;
     if (PO) {
-      if (core.groups().filter(x => x.mode === 'profit' && x !== rv).length >= PO.slots) throw new Error(`All ${PO.slots} Profit-only positions are already running.`);
-      if (!rv && (!st.po || st.po.permits <= 0)) throw new Error('Waiting for a Profit-only trade to close in profit before opening another.');
+      const norm = core.groups().filter(x => x.mode === 'profit' && !x.bonus && x !== rv).length;
+      const normalOK = norm < PO.slots && (rv || (st.po && st.po.permits > 0));
+      // the bonus position: one at a time, only for a High-confidence signal, when the 4 are full or waiting for a profit
+      bonus = rv ? !!rv.bonus : !normalOK && !!p.bonus && p.cr === 3 && !core.groups().some(x => x.mode === 'profit' && x.bonus);
+      if (!normalOK && !bonus) {
+        if (norm >= PO.slots) throw new Error(`All ${PO.slots} Profit-only positions are already running.`);
+        throw new Error('Waiting for a Profit-only trade to close in profit before opening another.');
+      }
       if (st.po.rest && st.po.rest[sym] > Date.now()) throw new Error(`Resting this market after a loss until ${core.tloc(st.po.rest[sym])}. Its slot can go to another market.`);
       if (st.po.hold && !st.po.hold.ok[sym]) throw new Error('Profits were closed at the morning close time. New positions open once this market reopens after its daily break.');
     } else if (core.groups().filter(x => x !== rv).length >= settings.maxOpen) throw new Error('You already have the maximum number of open trades.');
@@ -233,11 +241,11 @@ async function placeTrade(sym, seenEntry, auto) {
       try { const r = await broker.marketOrder(sym, p.dir * u, p.sl, tp, `EIO ${p.conf} ${p.dir > 0 ? 'buy' : 'sell'}`); ids.push(r.tradeId); filled.push(u); fill = fill ?? r.price; }
       catch (e) { if (!ids.length) throw e; noteErr('Second half not placed: ' + e.message); }
     }
-    if (PO && !rv) st.po.permits--; // a reversal swaps one position for another, so it doesn't use up a new slot
-    const g = { id: crypto.randomBytes(6).toString('hex'), sym, dir: p.dir, ...(PO ? { mode: 'profit', margin: p.margin, po: PO, lockAt: p.lockAt, locked: false, peak: 0 } : {}), units: filled.reduce((a, u) => a + u, 0), entry: fill ?? p.entry, sl: p.sl, tp1: p.tp1, tp2: filled.length > 1 ? p.tp2 : p.tp1,
+    if (PO && !rv && !bonus) st.po.permits--; // a reversal swaps one position for another, so it doesn't use up a new slot
+    const g = { id: crypto.randomBytes(6).toString('hex'), sym, dir: p.dir, ...(PO ? { mode: 'profit', bonus, margin: p.margin, po: PO, lockAt: p.lockAt, locked: false, peak: 0 } : {}), units: filled.reduce((a, u) => a + u, 0), entry: fill ?? p.entry, sl: p.sl, tp1: p.tp1, tp2: filled.length > 1 ? p.tp2 : p.tp1,
       riskAmt: p.riskAmt, conf: p.conf, strategy: p.strategy || 'trend', score: Math.round(p.score), plannedEntry: p.entry, spread: st.data[sym]?.liveSpread ?? null, riskPct: PO ? PO.margin * PO.disaster / 100 : settings.risk, why: p.why.slice(0, 3), warn: p.warn.slice(0, 3), tradeIds: ids, openedAt: Date.now(), beMoved: false, closed: false, flags: {}, auto: !!auto, pl: 0 };
     st.groups.push(g); save();
-    if (PO) await notify(`${auto ? 'Auto-trade' : 'Trade'} placed (profit-only): ${ad ? '2nd ' : ''}${p.dir > 0 ? 'BUY' : 'SELL'} ${m.name}`, `${g.units.toLocaleString('en-AU')} ${m.unit} at ${core.fp(g.entry)}, committing about ${core.money(p.margin)}. Profit lock at +${PO.lock}%, then trailing ${PO.trail}% behind the best profit (no fixed take-profit). No normal stop; disaster stop ${core.fp(g.sl, g.entry)}.`, { sym, kind: 'placed', dir: p.dir });
+    if (PO) await notify(`${auto ? 'Auto-trade' : 'Trade'} placed (profit-only${bonus ? ', bonus 5th' : ''}): ${ad ? '2nd ' : ''}${p.dir > 0 ? 'BUY' : 'SELL'} ${m.name}`, `${g.units.toLocaleString('en-AU')} ${m.unit} at ${core.fp(g.entry)}, committing about ${core.money(p.margin)}. Profit lock at +${PO.lock}%, then trailing ${PO.trail}% behind the best profit (no fixed take-profit). No normal stop; disaster stop ${core.fp(g.sl, g.entry)}.`, { sym, kind: 'placed', dir: p.dir });
     else await notify(`${auto ? 'Auto-trade' : 'Trade'} placed: ${ad ? '2nd ' : ''}${p.dir > 0 ? 'BUY' : 'SELL'} ${m.name}`, `${g.units.toLocaleString('en-AU')} ${m.unit} at ${core.fp(g.entry)}. Stop ${core.fp(g.sl, g.entry)}, take profit ${core.fp(g.tp1, g.entry)}${legs.length > 1 ? ' / ' + core.fp(g.tp2, g.entry) : ''}. Most you can lose: about ${core.money(p.riskAmt)}.`, { sym, kind: 'placed', dir: p.dir });
     return g;
   } finally { tradeLock = false; }
@@ -323,7 +331,7 @@ async function manageTrades() {
       g.R = g.riskAmt ? pl / g.riskAmt : null;
       g.closed = true; g.closedAt = Date.now(); g.pl = pl;
       if (g.mode === 'profit' && st.po && !g.flags.reversed) {
-        st.po.permits = Math.min(st.po.permits + 1, g.po.slots - core.groups().filter(x => x.mode === 'profit').length); // the slot is free again
+        st.po.permits = Math.min(st.po.permits + 1, g.po.slots - core.groups().filter(x => x.mode === 'profit' && !x.bonus).length); // the slot is free again
         if (pl <= 0) { st.po.rest = st.po.rest || {}; st.po.rest[g.sym] = nextCutAfter(Date.now()); } // after a loss the slot goes to another market with a confirmed signal; this market waits until the next close time
       }
       save();
@@ -374,18 +382,18 @@ const cutCache = new Map();
 function cutIn(t0, t1) { const day = Math.floor(t0 / 864e5); let list = cutCache.get(settings.tz + day);
   if (!list) { const P = EIOCore.poOf(settings); list = [...EIOCore.poCutsOn(settings.tz, t0 - 864e5, P), ...EIOCore.poCutsOn(settings.tz, t0, P), ...EIOCore.poCutsOn(settings.tz, t0 + 864e5, P)]; if (cutCache.size > 5000) cutCache.clear(); cutCache.set(settings.tz + day, list); }
   const c = list.find(x => x.t >= t0 && x.t < t1); return c ? c.kind : null; }
-function poReset() { const P = EIOCore.poOf(settings); st.po = { cut: poCut(), permits: Math.max(0, P.slots - poGroups().length), pausedUntil: st.po?.pausedUntil || 0 }; }
+function poReset() { const P = EIOCore.poOf(settings); st.po = { cut: poCut(), permits: Math.max(0, P.slots - poGroups().filter(g => !g.bonus).length), pausedUntil: st.po?.pausedUntil || 0 }; }
 async function poCheck() {
   const list = poGroups(); if (settings.strategy !== 'profit' && !list.length) return;
   const P = EIOCore.poOf(settings); if (!st.po) poReset();
   if (st.po.cut !== poCut()) { // a profit-close time (midnight, 8:25 am): close trades in profit, then refill the empty slots
-    let closed = 0, sum = 0, kept = 0; const mid = poCutAt().kind === 'midnight' && st.po.cut !== 'old';
+    let closed = 0, closedN = 0, sum = 0, kept = 0; const mid = poCutAt().kind === 'midnight' && st.po.cut !== 'old';
     for (const g of list) { const u = poUpl(g), open = st.openBySym ? st.openBySym[g.sym] !== false : true;
       if (mid && u > 0 && (g.locked || u >= g.margin * P.lock / 100)) { kept++; continue; } // midnight: a trade already past the profit lock keeps running on its trailing lock
-      if (u > 0 && open) { await closeGroup(g, `${poCutAt().kind === 'midnight' ? 'midnight' : 'morning'} close: closed in profit`); closed++; sum += u; } }
+      if (u > 0 && open) { await closeGroup(g, `${poCutAt().kind === 'midnight' ? 'midnight' : 'morning'} close: closed in profit`); closed++; sum += u; if (!g.bonus) closedN++; } }
     const kind = st.po.cut === 'old' ? null : poCutAt().kind;
     st.po.hold = kind === 'morning' ? { at: +poCutAt().key || Date.now(), closed: {}, ok: {} } : null; // after the morning close: wait for the next trading period (timed from the close itself, in case the server was asleep)
-    st.po.cut = poCut(); st.po.permits = Math.max(0, P.slots - (list.length - closed)); save();
+    st.po.cut = poCut(); st.po.permits = Math.max(0, P.slots - (list.filter(g => !g.bonus).length - closedN)); save();
     if (closed) await notify('Profit-only: profits closed', `Closed ${closed} trade${closed > 1 ? 's' : ''} in profit (about +${core.money(sum)}).${kept ? ` ${kept} past the +${P.lock}% profit lock kept running on its trailing lock.` : ''} ${list.length - closed - kept} losing trade${list.length - closed - kept === 1 ? '' : 's'} kept open. Up to ${st.po.permits} new position${st.po.permits === 1 ? '' : 's'} can open ${st.po.hold ? 'once markets reopen after the daily break' : 'now'}.`, { kind: 'info' });
   }
   const H = st.po.hold;
@@ -655,7 +663,7 @@ function stateJSON() {
   const mOpen = (MOCK && !process.env.MOCK_CLOSED) || core.marketOpen(), nOpen = mOpen ? null : Math.min(...settings.watch.map(s => core.nextOpen(null, s)));
   const marketInfo = { open: mOpen, nextOpen: nOpen, nextOpenLabel: nOpen ? core.openLabel(nOpen) : null, weekend: !mOpen && core.isWeekendClose() };
   const P = EIOCore.poOf(settings), pol = poGroups();
-  const po = { on: settings.strategy === 'profit', ...P, open: pol.length, permits: st.po ? st.po.permits : P.slots, pausedUntil: st.po && st.po.pausedUntil > Date.now() ? st.po.pausedUntil : 0, hold: !!(st.po && st.po.hold), rollLabel: core.rollLabel(), openPL: pol.reduce((a, g) => a + poUpl(g), 0) };
+  const po = { on: settings.strategy === 'profit', ...P, open: pol.filter(g => !g.bonus).length, bonus: pol.some(g => g.bonus), permits: st.po ? st.po.permits : P.slots, pausedUntil: st.po && st.po.pausedUntil > Date.now() ? st.po.pausedUntil : 0, hold: !!(st.po && st.po.hold), rollLabel: core.rollLabel(), openPL: pol.reduce((a, g) => a + poUpl(g), 0) };
   return { po, month: st.month ? { pct: st.month.pct || 0, half: !!st.month.half, stopped: !!st.month.stopped } : null, board: board(), stratStats: st.stratStats || {}, stratPaused: st.stratPaused || {}, marketInfo, sweep, plan: targetPlan(), perf: performance(), auto, mock: MOCK, live: LIVE, version: VERSION, news: !!process.env.ANTHROPIC_API_KEY, push: !!webpush, settings, account: acct, marketOpen: (MOCK && !process.env.MOCK_CLOSED) || core.marketOpen(), sessions: core.sessions(), lastUpdate: st.lastUpdate,
     others: (st.others || []).map(t => ({ ...t, name: core.meta(t.sym).name, unit: core.meta(t.sym).unit })), brokerOpen: (st.others || []).length + core.groups().reduce((a, g) => a + (g.live ? g.live.length : g.tradeIds.length), 0),
     markets, groups: core.groups().map(tradeView), history: st.groups.filter(g => g.closed).sort((a, b) => (b.closedAt || 0) - (a.closedAt || 0)).slice(0, 100), alerts: st.alerts.slice(0, 50), errors: st.errors.slice(0, 5), known: Object.keys(EIOCore.KNOWN).filter(k => !st.instNames || st.instNames.includes(k)).map(k => ({ sym: k, name: EIOCore.KNOWN[k].name })) };

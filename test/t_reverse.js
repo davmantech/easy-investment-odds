@@ -8,8 +8,8 @@ const lev={EUR_USD:30,XAU_USD:20};const pct=g=>x=>g.entry*(1+g.dir*x/100/lev[g.s
  const g=s.groups.find(x=>x.sym==='XAU_USD');check(g&&g.dir<0,'Profit-only SELL gold opened',g?'':s.markets.map(m=>m.sym+': '+m.plan.action).join(' | '));if(!g)return;
  const perm=s.po.permits;
  // losing + stronger buy: keep the sell
- await ctl({cmd:'price',sym:'XAU_USD',p:pct(g)(-4)});await ctl({cmd:'force',sym:'XAU_USD',score:95});await adv(16);await tick();await adv(1);await tick();s=await state();
- check(s.groups.some(x=>x.id===g.id)&&!s.groups.some(x=>x.sym==='XAU_USD'&&x.dir>0),'losing: a stronger BUY does not reverse the SELL',s.markets.find(m=>m.sym==='XAU_USD').plan.action);
+ await ctl({cmd:'hedging',on:false});await ctl({cmd:'price',sym:'XAU_USD',p:pct(g)(-4)});await ctl({cmd:'force',sym:'XAU_USD',score:95});await adv(16);await tick();await adv(1);await tick();s=await state();
+ check(s.groups.some(x=>x.id===g.id)&&!s.groups.some(x=>x.sym==='XAU_USD'&&x.dir>0),'losing (hedging off): a stronger BUY does not reverse the SELL or open next to it',s.markets.find(m=>m.sym==='XAU_USD').plan.action);await ctl({cmd:'hedging',on:true});
  // in profit + weaker buy: keep the sell
  await ctl({cmd:'price',sym:'XAU_USD',p:pct(g)(4)});await ctl({cmd:'force',sym:'XAU_USD',score:80});await adv(16);await tick();await adv(1);await tick();s=await state();
  check(s.groups.some(x=>x.id===g.id)&&!s.groups.some(x=>x.sym==='XAU_USD'&&x.dir>0),'in profit: a weaker BUY does not reverse the SELL',s.markets.find(m=>m.sym==='XAU_USD').plan.action);

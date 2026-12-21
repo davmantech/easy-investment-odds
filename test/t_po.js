@@ -5,7 +5,7 @@ const pct=(g,price)=>{const lev={EUR_USD:30,GBP_USD:30,AUD_USD:30,XAU_USD:20,WTI
  const D='/tmp/eioh-data-po';const t0=at('Australia/Adelaide',2026,12,9,10,0);await T.start(D,t0,true);CLK=t0;
  await T.settings({watch:W,goodSessions:false,autoTrade:true});
  let r=await api('/api/mode',{mode:'profit'});check(r.ok,'Profit-only mode on');
- for(const s of W)await ctl({cmd:'force',sym:s,score:s==='AUD_USD'?-90:90}); // AUD sell = a stronger-dollar bet, so the same-bet cap (2 per side) isn't hit
+ for(const s of W)await ctl({cmd:'force',sym:s,score:s==='AUD_USD'?-90:s==='WTICO_USD'?48:90}); // oil only Medium confidence, so it can't take the bonus 5th position (that's for High confidence) // AUD sell = a stronger-dollar bet, so the same-bet cap (2 per side) isn't hit
  await adv();await tick();let s=await state();
  check(s.groups.length===4&&s.po.permits===0,'opens exactly 4 positions, no permits left',`${s.groups.length} open, permits ${s.po.permits}`);
  const fifth=W.find(x=>!s.groups.some(g=>g.sym===x));const m5=s.markets.find(x=>x.sym===fifth);
