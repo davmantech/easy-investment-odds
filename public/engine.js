@@ -53,13 +53,21 @@ function analyze(bars,opt){opt=opt||{};
   add('Breakout',bo,10,bo>0?'Broke above the 20-bar high':bo<0?'Broke below the 20-bar low':'Still inside the recent range');
   // when short-term momentum has clearly turned against the bigger trend (15-min trend, 15-min and 1-hour momentum all the other way),
   // the 4-hour and 1-hour trends count for a quarter, so a turn can be traded before the slower trends catch up
-  const big=Math.sign(f[0].pts+f[1].pts),turned=big!==0&&[f[2].pts,f[3].pts,f[4].pts].every(p=>Math.sign(p)===-big)&&Math.sign(bo)===-big&&htfOK(i,-big);let maxPts=90;
+  const big=Math.sign(f[0].pts+f[1].pts);
+  // "Faster turns" switch (opt.fastTurn): the 15-min trend and the breakout plus either momentum reading (15-min MACD on that side, rising or not) are enough, instead of all three
+  const turned=big!==0&&Math.sign(bo)===-big&&htfOK(i,-big)&&(opt.fastTurn?Math.sign(f[3].pts)===-big&&(Math.sign(f[2].pts)===-big||Math.sign(mh)===-big):[f[2].pts,f[3].pts,f[4].pts].every(p=>Math.sign(p)===-big));
+  // "Strong-move trades" switch (opt.strongMove): in a strong trend (ADX over 25) with the 15-min trend, both momentum readings and a breakout all the same way,
+  // slower trends against it count a quarter, an overbought/oversold RSI counts for the move, and it isn't marked down for being stretched
+  const bd=Math.sign(bo),strong=!!(opt.strongMove&&bd!==0&&D[i]>25&&[f[2].pts,f[3].pts,mh].every(p=>Math.sign(p)===bd)&&htfOK(i,bd)); // momentum just needs to be on the move's side, not still rising
+  let maxPts=90;
+  if(strong){if(!turned)for(const x of [f[0],f[1]])if(Math.sign(x.pts)===-bd){x.pts*=.25;maxPts-=x.max*.75;x.why+=' (counts less: a strong move is under way)'}
+   if(bd>0?r>70:r<30){f[5].pts=bd*10;f[5].why+=' (a strong move: counts for it)'}}
   if(turned){for(const x of [f[0],f[1]]){x.pts*=.25;maxPts-=x.max*.75;x.why+=' (counts less: short-term momentum has turned and broken the recent range)'}}
-  let sc=f.reduce((a,x)=>a+x.pts,0)/maxPts*100,mult=1;const notes=[];if(turned)notes.push(`Short-term momentum has turned ${big>0?'down':'up'} against the bigger trend`);
+  let sc=f.reduce((a,x)=>a+x.pts,0)/maxPts*100,mult=1;const notes=[];if(turned)notes.push(`Short-term momentum has turned ${big>0?'down':'up'} against the bigger trend`);if(strong)notes.push(`Strong move under way ${bd>0?'up':'down'}: momentum, trend and a breakout all agree`);
   const ad=D[i];
   if(ad<18){mult*=.6;notes.push(`Choppy market (ADX ${ad.toFixed(0)}): signals are less reliable`)}else if(ad>25){mult*=1.1;notes.push(`Strong trend in place (ADX ${ad.toFixed(0)})`)}
   const st=(c-e20[i])/A[i];
-  if((sc>0&&st>2.5)||(sc<0&&st<-2.5)){mult*=.7;notes.push('Price is stretched far from its 20 EMA: better to wait for a pullback')}
+  if(!strong&&((sc>0&&st>2.5)||(sc<0&&st<-2.5))){mult*=.7;notes.push('Price is stretched far from its 20 EMA: better to wait for a pullback')}
   let res=-Infinity,sup=Infinity;for(let q=Math.max(0,j-47);q<=j;q++){res=Math.max(res,h1.h[q]);sup=Math.min(sup,h1.l[q])}
   const risk=1.5*A[i];
   if(sc>0&&res>c&&res-c<1.5*risk){mult*=.85;notes.push('2-day high (resistance) is close above: limited room to run')}
@@ -67,7 +75,7 @@ function analyze(bars,opt){opt=opt||{};
   let above=0,cnt=0;for(let q=Math.max(20,i-100);q<i;q++){if(!isNaN(bbw[q])){cnt++;if(bbw[q]>bbw[i])above++}}
   if(cnt>50&&above/cnt>.85)notes.push('Bollinger squeeze: volatility is unusually low, a sharp move may be building');
   sc=Math.max(-100,Math.min(100,sc*mult));
-  return {score:sc,factors:f,notes,adx:ad,rsi:r,atr:A[i],stretch:st,res,sup,e20:e20[i],turned,dT:dS[i],wT:wS[i]};
+  return {score:sc,factors:f,notes,adx:ad,rsi:r,atr:A[i],stretch:st,res,sup,e20:e20[i],turned,strong,dT:dS[i],wT:wS[i]};
  }
  const scores=new Array(n);for(let i=0;i<n;i++)scores[i]=scoreAt(i);
  const bt=backtest(s,scores,bars,{...opt,block:htfOpp}); // trades against both the daily and weekly trend are not taken
@@ -145,7 +153,7 @@ function profitSim(a,opt){
  const P=opt.po,{s,bars,scores,rscores,obos,revs,htfOpp}=a,n=s.c.length,spread=opt.spread||0,minR=opt.minRank||2,H=P.maxDays?P.maxDays*96:(P.horizon||480),lev=P.lev,trades=[];
  const sig=i=>{const t=scores[i],p=scores[i-1],rk=t?RANK[grade(t.score)]:0,dir=t?Math.sign(t.score):0;
   let d=rk>=minR&&dir&&(!p||RANK[grade(p.score)]<minR||Math.sign(p.score)!==dir)?dir:0,kind='trend';
-  if(d>0&&obos[i].ob||d<0&&obos[i].os)d=0;
+  if((d>0&&obos[i].ob||d<0&&obos[i].os)&&!(t.strong&&Math.sign(t.score)===d))d=0;
   if(d&&htfOpp&&htfOpp(i,d))d=0;
   if(!d&&P.reversal&&revs[i]&&!revs[i-1]){d=Math.sign(revs[i].score);kind='reversal'}
   if(!d&&P.rebound&&rscores[i]&&!rscores[i-1]&&!(htfOpp&&htfOpp(i,Math.sign(rscores[i].score)))){d=Math.sign(rscores[i].score);kind='rebound'}

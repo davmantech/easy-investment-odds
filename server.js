@@ -18,6 +18,7 @@ const MOCK = process.env.OANDA_MOCK === '1';
 const DATA = process.env.DATA_DIR || path.join(__dirname, 'data');
 const PASSWORD = process.env.APP_PASSWORD || (MOCK ? 'demo' : '');
 const REFRESH_MIN = Math.max(1, +process.env.REFRESH_MINUTES || 1);
+const CLOSE_DELAY = 5000; // ms after a 15-minute candle closes
 const TICK_MS = MOCK ? (+process.env.MOCK_TICK_MS || 15000) : 30000;
 if (!PASSWORD) { console.error('Set APP_PASSWORD so nobody else can use your trading account.'); process.exit(1); }
 fs.mkdirSync(DATA, { recursive: true });
@@ -157,7 +158,7 @@ async function refreshMarkets() {
       d.liveSpread = openNow && pr ? pr.spread : null; if (pr && pr.mid) { d.px = pr.mid; d.pxAt = Date.now(); }
       d.spread = st.spreadSeen[sym] || (EIOCore.KNOWN[sym] && EIOCore.KNOWN[sym].spread) || (pr ? pr.spread : 0);
       const P = EIOCore.poOf(settings);
-      const full = E.analyze(bars, { minRank: 2, spread: d.spread || 0, revRelax: sym === 'XAU_USD', htf: d.htf, po: { ...P, lev: core.leverage(sym), rebound: !!settings.rebound, reversal: settings.reversal !== false, tzMin, cutIn } });
+      const full = E.analyze(bars, { minRank: 2, spread: d.spread || 0, fastTurn: !!settings.fastTurn, strongMove: !!settings.strongMove, revRelax: sym === 'XAU_USD', htf: d.htf, po: { ...P, lev: core.leverage(sym), rebound: !!settings.rebound, reversal: settings.reversal !== false, tzMin, cutIn } });
       d.pat = core.patterns(full); d.a = slim(full); d.err = null; d.ts = Date.now();
       d.failSince = null;
     } catch (e) {
@@ -571,7 +572,8 @@ async function tick(force) {
     await phase('Prices', async () => { const pr = await withRetry(() => broker.pricing(settings.watch)); st.tradeable = Object.fromEntries(Object.entries(pr).map(([k, v]) => [k, v.tradeable !== false])); });
     st.openBySym = Object.fromEntries(settings.watch.map(s => [s, forceOpen || (core.marketOpen(null, s) && !(st.tradeable && st.tradeable[s] === false))]));
     const open = forceOpen || Object.values(st.openBySym).some(Boolean); st.marketOpenNow = open;
-    const due = force || MOCK || Date.now() - st.lastBars >= REFRESH_MIN * 6e4;
+    // also due as soon as a 15-minute candle has closed (a few seconds after, so OANDA has marked it finished)
+    const due = force || MOCK || Date.now() - st.lastBars >= REFRESH_MIN * 6e4 || Math.floor((Date.now() - CLOSE_DELAY) / 9e5) > Math.floor((st.lastBars - CLOSE_DELAY) / 9e5);
     const noData = settings.watch.some(sym => !st.data[sym] || !st.data[sym].a);
     if ((open && due) || force || (noData && Date.now() - st.lastBars >= 6e4)) await phase('Markets', refreshMarkets); // weekends: still load Friday's prices once
     applyTargetMode(); for (const sym of settings.watch) core.decide(sym);
@@ -742,6 +744,8 @@ const server = http.createServer(async (req, res) => {
         if (b.smartSize !== undefined) settings.smartSize = !!b.smartSize;
         if (b.rebound !== undefined) settings.rebound = !!b.rebound;
         if (b.reversal !== undefined) settings.reversal = !!b.reversal;
+        if (b.fastTurn !== undefined) settings.fastTurn = !!b.fastTurn;
+        if (b.strongMove !== undefined) settings.strongMove = !!b.strongMove;
         if (b.sweepOn !== undefined) settings.sweepOn = !!b.sweepOn; settings.sweepPct = Math.round(num(b.sweepPct, 5, 100, settings.sweepPct));
         if (['continue', 'halfTP', 'halfBoth'].includes(b.afterTarget)) settings.afterTarget = b.afterTarget; if (b.weeklyReport !== undefined) settings.weeklyReport = !!b.weeklyReport; if (b.monthlyReport !== undefined) settings.monthlyReport = !!b.monthlyReport;
         settings.goodSessions = b.goodSessions !== undefined ? !!b.goodSessions : settings.goodSessions; settings.summaryHour = Math.round(num(b.summaryHour, -1, 23, settings.summaryHour));
@@ -772,6 +776,12 @@ const server = http.createServer(async (req, res) => {
 server.listen(PORT, () => {
   log(`Easy Investment Odds on port ${PORT} — ${MOCK ? 'SIMULATOR' : broker.env.toUpperCase() + ' account'}`);
   tick(true); setInterval(tick, TICK_MS);
+  // check right after each 15-minute candle closes, so a new signal is acted on within seconds instead of up to 1½ minutes later
+  const atCandleClose = () => {
+    const wait = Math.ceil((Date.now() - CLOSE_DELAY + 1) / 9e5) * 9e5 + CLOSE_DELAY - Date.now();
+    setTimeout(async () => { for (let k = 0; k < 10 && busy; k++) await new Promise(r => setTimeout(r, 1500)); tick(); atCandleClose(); }, wait);
+  };
+  if (!MOCK) atCandleClose();
   // live prices every 4 seconds while any market is open (one light request for all markets)
   setInterval(async () => {
     if (!((MOCK && !process.env.MOCK_CLOSED) || core.marketOpen())) return;
