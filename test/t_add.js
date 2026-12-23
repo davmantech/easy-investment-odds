@@ -14,8 +14,11 @@ const step=async sc=>{await ctl({cmd:'force',sym:'XAU_USD',score:sc});await adv(
  // losing + weaker sell: no 2nd trade
  await ctl({cmd:'price',sym:'XAU_USD',p:pct(g)(-3)});s=await step(-80);
  check(n(s,'XAU_USD')===1,'losing: a weaker SELL does not add a 2nd trade',act(s,'XAU_USD'));
+ // Extra trades off (the default): losing + stronger sell does NOT add a 2nd trade
+ s=await step(-95);check(n(s,'XAU_USD')===1,'Extra trades off: losing + stronger SELL does not add a 2nd trade',act(s,'XAU_USD'));
+ await T.settings({extraTrades:true});
  // losing + stronger sell: 2nd trade
- const perm=s.po.permits;s=await step(-95);const g2=s.groups.find(x=>x.sym==='XAU_USD'&&x.id!==g.id);
+ const perm=s.po.permits;s=await step(-96);const g2=s.groups.find(x=>x.sym==='XAU_USD'&&x.id!==g.id);
  check(n(s,'XAU_USD')===2&&g2&&g2.dir<0&&g2.mode==='profit','losing + stronger SELL: a 2nd Profit-only SELL is opened',act(s,'XAU_USD')+' | '+s.alerts.slice(0,2).map(a=>a.title).join('; '));
  check(s.groups.some(x=>x.id===g.id),'the first trade stays open');
  check(s.po.permits===perm-1,'the 2nd trade uses up a Profit-only slot',`${perm} -> ${s.po.permits}`);

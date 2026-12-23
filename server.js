@@ -746,6 +746,7 @@ const server = http.createServer(async (req, res) => {
         if (b.reversal !== undefined) settings.reversal = !!b.reversal;
         if (b.fastTurn !== undefined) settings.fastTurn = !!b.fastTurn;
         if (b.strongMove !== undefined) settings.strongMove = !!b.strongMove;
+        if (b.extraTrades !== undefined) settings.extraTrades = !!b.extraTrades;
         if (b.sweepOn !== undefined) settings.sweepOn = !!b.sweepOn; settings.sweepPct = Math.round(num(b.sweepPct, 5, 100, settings.sweepPct));
         if (['continue', 'halfTP', 'halfBoth'].includes(b.afterTarget)) settings.afterTarget = b.afterTarget; if (b.weeklyReport !== undefined) settings.weeklyReport = !!b.weeklyReport; if (b.monthlyReport !== undefined) settings.monthlyReport = !!b.monthlyReport;
         settings.goodSessions = b.goodSessions !== undefined ? !!b.goodSessions : settings.goodSessions; settings.summaryHour = Math.round(num(b.summaryHour, -1, 23, settings.summaryHour));

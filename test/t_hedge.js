@@ -12,8 +12,11 @@ const go=async(sym,score)=>{await ctl({cmd:'force',sym,score});await adv(16);awa
  // losing + weaker BUY: nothing
  await ctl({cmd:'price',sym:'XAU_USD',p:pct(g)(-3)});s=await go('XAU_USD',80);
  check(on(s,'XAU_USD').length===1,'losing + weaker BUY: nothing new',plan(s,'XAU_USD').action);
+ // Extra trades off (the default): losing + stronger BUY opens nothing
+ s=await go('XAU_USD',95);check(on(s,'XAU_USD').length===1,'Extra trades off: losing + stronger BUY opens nothing',plan(s,'XAU_USD').action);
+ await ctl({cmd:'hedging',on:false});await T.settings({extraTrades:true});
  // losing + stronger BUY, hedging off: nothing
- await ctl({cmd:'hedging',on:false});s=await go('XAU_USD',95);
+s=await go('XAU_USD',95);
  check(on(s,'XAU_USD').length===1,'losing + stronger BUY with hedging off: nothing new',plan(s,'XAU_USD').action);await ctl({cmd:'hedging',on:true});
  // losing + stronger BUY, hedging on: keep the SELL, open a BUY
  const perm=s.po.permits;s=await go('XAU_USD',95);const gs=on(s,'XAU_USD');

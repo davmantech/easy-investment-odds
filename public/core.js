@@ -53,7 +53,7 @@ function poCutsOn(tz,t,P){const [y,mo,d]=ymd(tz,t),out=[],day=`${y}-${mo}-${d}`;
 const modeOf=s=>s.strategy==='profit'?'profit':Object.keys(MODES).find(k=>MODE_KEYS.every(f=>MODES[k][f]===s[f]))||'custom';
 const DEFAULT_SETTINGS={strategy:'normal',reversal:true,tz:'Australia/Adelaide',risk:1,dayLimit:3,maxOpen:2,alertRank:2,autoTrade:false,confirm:true,
  maxPerDay:4,lossPause:2,goodSessions:true,summaryHour:7,
- targetDay:0,targetWeek:0,targetMonth:0,afterTarget:'continue',smartSize:true,rebound:false,fastTurn:false,strongMove:false,maxMarginPct:20,sweepOn:true,sweepPct:50,weeklyReport:true,monthlyReport:true,
+ targetDay:0,targetWeek:0,targetMonth:0,afterTarget:'continue',smartSize:true,rebound:false,fastTurn:false,strongMove:false,extraTrades:false,maxMarginPct:20,sweepOn:true,sweepPct:50,weeklyReport:true,monthlyReport:true,
  watch:['XAU_USD','WTICO_USD','BCO_USD','EUR_USD','GBP_USD','USD_JPY','AUD_USD']};
 
 function EIOCore(env){
@@ -195,11 +195,13 @@ function EIOCore(env){
   /* an opposite signal on a market Easy Odds is already trading: reverse only if the current trade is in profit and the new signal is stronger than the one it was opened on */
   const mineN=groups().filter(x=>x.sym===sym).length,mUpl=mine?(mine.live||[]).reduce((a,t)=>a+(t.upl||0),0):0,rev=!!(mine&&mineN===1&&RANK[g]&&dir===-mine.dir&&mUpl>0&&Math.abs(sc)>Math.abs(mine.score||0));
   /* a same-direction signal on a market Easy Odds is already trading: add one more trade only if the current trade is losing and the new signal is stronger than the one it was opened on (at most 2 trades per market) */
-  const add=!!(mine&&mineN===1&&RANK[g]&&dir===mine.dir&&mUpl<0&&Math.abs(sc)>Math.abs(mine.score||0));
+  /* the three extra-exposure rules below (2nd trade, opposite trade, bonus 5th) only run with the "Extra trades" switch on */
+  const XT=!!S().extraTrades;
+  const add=!!(XT&&mine&&mineN===1&&RANK[g]&&dir===mine.dir&&mUpl<0&&Math.abs(sc)>Math.abs(mine.score||0));
   /* Profit-only: an opposite signal while the current trade is losing: keep that trade and open the opposite one too, if the new signal is stronger (needs hedging on at OANDA; at most 2 trades per market) */
-  const hedge=!!(PO&&mine&&mineN===1&&RANK[g]&&dir===-mine.dir&&mUpl<0&&Math.abs(sc)>Math.abs(mine.score||0)&&!(st.account&&st.account.hedging===false));
+  const hedge=!!(XT&&PO&&mine&&mineN===1&&RANK[g]&&dir===-mine.dir&&mUpl<0&&Math.abs(sc)>Math.abs(mine.score||0)&&!(st.account&&st.account.hedging===false));
   /* Profit-only: one bonus position for a High-confidence signal when the 4 are full or waiting for a profit; it skips that wait */
-  const useBonus=!!(PO&&!rev&&cr===3&&!bonusOpen&&(poOpen>=PO.slots||poPermits<=0));
+  const useBonus=!!(XT&&PO&&!rev&&cr===3&&!bonusOpen&&(poOpen>=PO.slots||poPermits<=0));
   let A;
   if(symClosed&&symOpen(sym))A=['Market closed by the broker','OANDA is not taking trades on '+m.name+' right now (often a public holiday or a short pause). Easy Odds checks again every 30 seconds.','mute'];
   else if(symClosed){const wk=isWeekendClose();A=['Market closed',`${wk?"Showing Friday's close":'Daily break'}. ${m.name} reopens ${openLabel(nextOpen(null,sym))} (your time) and Easy Odds starts watching it again then.`,'mute']}
@@ -221,7 +223,7 @@ function EIOCore(env){
   else if(flags.length)A=['Wait: big news coming','Prices can jump wildly around major news. Easy Odds will look again afterwards.','warn'];
   else if(cr<(S().alertRank||2))A=['Weak signal: better to skip',S().alertRank===3&&cr===2?'Medium confidence only, and your setting is high confidence only.':'The signals only partly agree. Not worth the risk.','mute'];
   else if(PO&&st.po&&st.po.pausedUntil>now())A=['Profit-only paused for today',`The safety net closed all Profit-only trades after they lost ${PO.net}% of the balance together. It starts again ${tloc(st.po.pausedUntil)}.`,'mute'];
-  else if(PO&&!useBonus&&poOpen-(rev&&!mine.bonus?1:0)>=PO.slots)A=[`Good ${dir>0?'buy':'sell'}, but all ${PO.slots} positions are running`,'Profit-only mode runs at most '+PO.slots+' positions at a time'+(bonusOpen?', plus the bonus one (already in use).':'. Only a High-confidence signal can use the bonus 5th.'),'warn'];
+  else if(PO&&!useBonus&&poOpen-(rev&&!mine.bonus?1:0)>=PO.slots)A=[`Good ${dir>0?'buy':'sell'}, but all ${PO.slots} positions are running`,'Profit-only mode runs at most '+PO.slots+' positions at a time'+(bonusOpen?', plus the bonus one (already in use).':S().extraTrades?'. Only a High-confidence signal can use the bonus 5th.':'.'),'warn'];
   else if(PO&&st.po&&st.po.hold&&!st.po.hold.ok[sym])A=[`Good ${dir>0?'buy':'sell'}: waiting for the next trading period`,`Profits were closed at the morning close time. New positions open once ${m.name} reopens after its daily break, at about ${openLabel(reopenAfterBreak(sym))} (your time).`,'mute'];
   else if(PO&&!rev&&!useBonus&&poPermits<=0)A=[`Good ${dir>0?'buy':'sell'}: waiting for a profit first`,`In Profit-only mode a new position only opens after another closes in profit, or after the profit-close times (${poTimes(PO,rollLabel())}).`,'warn'];
   else if(!PO&&nOpen-(rev?1:0)>=S().maxOpen)A=[`Good ${dir>0?'buy':'sell'}, but you already have ${nOpen} trades open`,'Easy Odds keeps your total risk small by limiting open trades.','warn'];

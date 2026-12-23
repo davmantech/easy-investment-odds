@@ -49,7 +49,8 @@ if(a){
   // permits = 0 blocks
   const {st:st7,C:C7}=mk(setP,{balance:100000,dayStart:100000,cashToday:0,unrealized:0,currency:'AUD'},{po:{permits:0,cut:'x'}});st7.data.EUR_USD=D('EUR_USD',aP,.00014);st7.groups=[{id:'b',sym:'GBP_USD',dir:1,mode:'profit',bonus:true,tradeIds:['9'],live:[{upl:0}]}];const p7=C7.decide('EUR_USD');
   ok(/waiting for a profit first/.test(p7.action)||!p7.go,'PO no permits (bonus in use) -> waits: '+p7.action);
-  st7.groups=[];const p7b=C7.decide('EUR_USD');ok(p7b.conf!=='High'||(p7b.go&&p7b.bonus),'PO no permits, bonus free -> a High-confidence signal uses the bonus: '+p7b.conf+' · '+p7b.action);
+  st7.groups=[];const p7c=C7.decide('EUR_USD');ok(!p7c.bonus&&!p7c.go,'PO no permits, Extra trades off -> no bonus position, waits: '+p7c.action);
+  setP.extraTrades=true;const p7b=C7.decide('EUR_USD');ok(p7b.conf!=='High'||(p7b.go&&p7b.bonus),'PO no permits, Extra trades on -> a High-confidence signal uses the bonus: '+p7b.conf+' · '+p7b.action);setP.extraTrades=false;
   // overbought blocks a buy
   const aOB={...aP,obos:{ob:['1-hour RSI 75'],os:['1-hour RSI 25']}};const {st:st8,C:C8}=mk(setP,{balance:100000,dayStart:100000,cashToday:0,unrealized:0,currency:'AUD'},{po:{permits:4,cut:'x'}});st8.data.EUR_USD=D('EUR_USD',aOB,.00014);const p8=C8.decide('EUR_USD');
   ok(/overbought|oversold/.test(p8.action),'PO overbought/oversold blocks: '+p8.action);
