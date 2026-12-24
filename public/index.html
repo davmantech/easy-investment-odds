@@ -111,6 +111,8 @@ header{position:relative}.appver{position:absolute;top:max(2px,calc(env(safe-are
 .trd>summary .pl{margin-left:auto;text-align:right;white-space:nowrap}
 .trd>summary::after{content:"›";font-size:24px;line-height:1;color:var(--mute);transition:transform .15s}.trd[open]>summary::after{transform:rotate(90deg)}
 .trd>.tr{padding-top:0;background:none}
+/* trade details: long values (e.g. Strategy) wrap instead of widening the page */
+.trd>.tr>div{min-width:0}.trd>.tr .num{white-space:normal;overflow-wrap:anywhere}
 .polock{margin-top:8px;display:flex;flex-wrap:wrap;align-items:center;gap:6px}.polock input{width:5.5em;min-height:40px;padding:6px 8px;font:inherit;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink)}.polock .small{flex-basis:100%}
 .tnet{display:flex;align-items:center;gap:12px;margin-top:10px;padding:12px 14px 4px;border-top:1px solid var(--line)}.tnet>span{flex:1}.tnet b{font-family:"Inter Tight",Inter,sans-serif;font-size:17px}.tnet .k{display:block;font-size:12px;color:var(--mute)}.tnet>b.num{font-size:19px;margin-right:22px}
 @media(max-width:700px){.tr{grid-template-columns:1fr 1fr}.tr>:first-child{grid-column:1/-1}.tr>button{grid-column:1/-1}}
