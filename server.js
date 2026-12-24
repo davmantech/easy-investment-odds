@@ -645,6 +645,37 @@ function tradeView(g) {
 }
 // the version shown at the top right of the app: the GitHub commit Render deployed (Render sets RENDER_GIT_COMMIT), else package.json's version
 const VERSION = (process.env.RENDER_GIT_COMMIT || '').slice(0, 7) || require('./package.json').version;
+// Settings: compare this account's settings with the Demo account's saved settings (read-only; nothing is changed).
+// Demo and Real each keep their own settings, so changes made on Demo don't reach Real by themselves.
+const SET_LABELS = { strategy: 'Risk mode', risk: 'Risk per trade (%)', dayLimit: 'Daily loss limit (%)', maxOpen: 'Most open trades', alertRank: 'Lowest confidence to trade',
+  autoTrade: 'Auto-trading (not copied)', confirm: 'Confirm before placing', maxPerDay: 'Most trades per day', lossPause: 'Pause after losses in a row', goodSessions: 'Only trade in good hours',
+  summaryHour: 'Daily summary hour', targetDay: 'Daily profit target', targetWeek: 'Weekly profit target', targetMonth: 'Monthly profit target', afterTarget: 'After a target is hit',
+  smartSize: 'Smart trade size', rebound: 'Rebound trades', reversal: 'Reversal trades', fastTurn: 'Faster turns', strongMove: 'Strong-move trades', extraTrades: 'Extra trades',
+  maxMarginPct: 'Most margin per trade (%)', sweepOn: 'Pay yourself reminder', sweepPct: 'Pay yourself (% of profit)', weeklyReport: 'Weekly report', monthlyReport: 'Monthly report',
+  tz: 'Time zone', watch: 'Markets watched', 'po.margin': 'Profit-only: committed per trade (%)', 'po.lock': 'Profit-only: profit lock (%)', 'po.trail': 'Profit-only: trail (%)',
+  'po.slots': 'Profit-only: positions at once', 'po.net': 'Profit-only: safety net (%)', 'po.minWin': 'Profit-only: lowest past win rate (%)' };
+const SET_SKIP = new Set(['addedIndices', 'addedBrent', 'po']);
+function compareDemo() {
+  const label = process.env.EIO_LABEL || '';
+  if (label !== 'Real') return { ok: false, why: 'This comparison is only shown on the Real account.' };
+  const f = path.join(DATA, '..', 'demo', 'state.json');
+  let saved, when;
+  try { saved = JSON.parse(fs.readFileSync(f, 'utf8')); when = fs.statSync(f).mtimeMs; } catch (e) { return { ok: false, why: 'No saved Demo settings were found on the server.' }; }
+  const demo = Object.assign({}, EIOCore.DEFAULT_SETTINGS, saved.settings || {}), real = settings;
+  const flat = o => { const out = {}; for (const [k, v] of Object.entries(o)) if (!SET_SKIP.has(k)) out[k] = v; const P = EIOCore.poOf(o); for (const k of ['margin', 'lock', 'trail', 'slots', 'net', 'minWin']) out['po.' + k] = P[k]; return out; };
+  const d = flat(demo), r = flat(real), name = s => (EIOCore.KNOWN[s] && EIOCore.KNOWN[s].name) || s;
+  const show = (k, v) => v === undefined ? '—' : typeof v === 'boolean' ? (v ? 'On' : 'Off') : Array.isArray(v) ? (k === 'watch' ? v.map(name).join(', ') : v.join(', '))
+    : k === 'strategy' ? (v === 'profit' ? 'Profit-only' : 'Low / Medium / High') : String(v);
+  const diffs = [];
+  for (const k of [...new Set([...Object.keys(d), ...Object.keys(r)])]) {
+    const a = d[k], b = r[k];
+    if (k === 'watch') { const A = new Set(a || []), B = new Set(b || []); const onlyDemo = [...A].filter(x => !B.has(x)), onlyReal = [...B].filter(x => !A.has(x));
+      if (onlyDemo.length || onlyReal.length) diffs.push({ key: k, label: SET_LABELS[k], demo: onlyDemo.length ? 'Also: ' + onlyDemo.map(name).join(', ') : '—', real: onlyReal.length ? 'Also: ' + onlyReal.map(name).join(', ') : '—' });
+      continue; }
+    if (JSON.stringify(a) !== JSON.stringify(b)) diffs.push({ key: k, label: SET_LABELS[k] || k, demo: show(k, a), real: show(k, b) });
+  }
+  return { ok: true, demoSavedAt: when, diffs };
+}
 function stateJSON() {
   const markets = settings.watch.map(sym => {
     const d = st.data[sym] || {}, m = core.meta(sym), a = d.a, p = d.plan;
@@ -698,6 +729,7 @@ const server = http.createServer(async (req, res) => {
     if (p.startsWith('/api/')) {
       if (!cookieOk(req)) return send(res, 401, { error: 'Please log in' });
       if (p === '/api/state') return send(res, 200, stateJSON());
+      if (p === '/api/compare-demo') return send(res, 200, compareDemo());
       if (p === '/api/statement.csv') { const k = ['day', 'week', 'month', 'all'].includes(url.searchParams.get('period')) ? url.searchParams.get('period') : 'all';
         res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Disposition': `attachment; filename="Easy-Investment-Odds-statement-${k}-${localDay()}.csv"` }); return res.end(statementCSV(k)); }
       if (p === '/api/logout') return send(res, 200, { ok: true }, { 'Set-Cookie': 'eio=; Path=/; Max-Age=0' });
@@ -724,6 +756,17 @@ const server = http.createServer(async (req, res) => {
         const v = Math.round(+b.lock * 2) / 2; if (!(v >= 1 && v <= 50)) return send(res, 400, { error: 'The profit lock must be between 1% and 50%.' });
         settings.po = { ...EIOCore.poOf(settings), lock: v }; settings.po.trail = v / 2; save();
         tick(true); return send(res, 200, { ok: true, settings });
+      }
+      if (p === '/api/copy-demo-settings') { // Real only: copy the Demo account's saved settings into Real (auto-trading stays as it is on Real)
+        if ((process.env.EIO_LABEL || '') !== 'Real') return send(res, 400, { error: 'Copying Demo settings is only possible on the Real account.' });
+        let saved; try { saved = JSON.parse(fs.readFileSync(path.join(DATA, '..', 'demo', 'state.json'), 'utf8')); } catch (e) { return send(res, 400, { error: 'No saved Demo settings were found on the server.' }); }
+        const from = Object.assign({}, EIOCore.DEFAULT_SETTINGS, JSON.parse(JSON.stringify(saved.settings || {})));
+        const wasProfit = settings.strategy === 'profit', keep = { autoTrade: settings.autoTrade, addedIndices: settings.addedIndices, addedBrent: settings.addedBrent };
+        for (const k of Object.keys(settings)) if (!(k in from) && !(k in keep)) delete settings[k];
+        Object.assign(settings, from, keep);
+        if (Array.isArray(settings.watch)) settings.watch = [...new Set(settings.watch.filter(x => EIOCore.KNOWN[x] && (!st.instNames || st.instNames.includes(x))))].slice(0, 20);
+        if (settings.strategy === 'profit') { settings.po = EIOCore.poOf(settings); if (!wasProfit) poReset(); }
+        log('settings copied from Demo'); save(); tick(true); return send(res, 200, { ok: true, settings });
       }
       if (p === '/api/mode') {
         if (b.mode === 'profit') {
