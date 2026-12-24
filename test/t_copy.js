@@ -19,7 +19,8 @@ const call=async(p,body)=>{const r=await fetch(B+p,{method:body?'POST':'GET',hea
  const r=await call("/api/copy-demo-settings",{});ok(r.ok,'copy worked '+(r.error||''));
  s=await call('/api/state');const c2=await call('/api/compare-demo');
  console.log('Real after:',JSON.stringify({strategy:s.settings.strategy,rebound:s.settings.rebound,watch:s.settings.watch,po:s.settings.po&&{lock:s.settings.po.lock,margin:s.settings.po.margin},auto:s.settings.autoTrade}));
- ok(c2.diffs.filter(d=>d.key!=='autoTrade').length===0,'after copying, only auto-trading differs: '+JSON.stringify(c2.diffs));
+ ok(c2.diffs.filter(d=>d.key!=='autoTrade'&&d.key!=='watch').length===0,'after copying, only auto-trading and the market list differ: '+JSON.stringify(c2.diffs.map(d=>d.key)));
+ ok(s.settings.watch.length===14&&!s.settings.watch.every(x=>['XAU_USD','EUR_USD','GBP_USD','USD_JPY'].includes(x)),'Real keeps its own market list ('+s.settings.watch.length+' markets)');
  ok(s.settings.autoTrade===false,'auto-trading on Real was left as it was (off)');
  await call('/api/account',{acct:'demo'});const d2=await call('/api/compare-demo');ok(!d2.ok,'on Demo the comparison says it is for Real only');
  console.log(`copy: ${pass} passed, ${fail} failed`);proc.kill();process.exit(fail?1:0)})().catch(e=>{console.log('FAIL error '+e.message);proc.kill();process.exit(1)});

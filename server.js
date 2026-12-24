@@ -652,7 +652,7 @@ const SET_LABELS = { strategy: 'Risk mode', risk: 'Risk per trade (%)', dayLimit
   summaryHour: 'Daily summary hour', targetDay: 'Daily profit target', targetWeek: 'Weekly profit target', targetMonth: 'Monthly profit target', afterTarget: 'After a target is hit',
   smartSize: 'Smart trade size', rebound: 'Rebound trades', reversal: 'Reversal trades', fastTurn: 'Faster turns', strongMove: 'Strong-move trades', extraTrades: 'Extra trades',
   maxMarginPct: 'Most margin per trade (%)', sweepOn: 'Pay yourself reminder', sweepPct: 'Pay yourself (% of profit)', weeklyReport: 'Weekly report', monthlyReport: 'Monthly report',
-  tz: 'Time zone', watch: 'Markets watched', 'po.margin': 'Profit-only: committed per trade (%)', 'po.lock': 'Profit-only: profit lock (%)', 'po.trail': 'Profit-only: trail (%)',
+  tz: 'Time zone', watch: 'Markets watched (not copied)', 'po.margin': 'Profit-only: committed per trade (%)', 'po.lock': 'Profit-only: profit lock (%)', 'po.trail': 'Profit-only: trail (%)',
   'po.slots': 'Profit-only: positions at once', 'po.net': 'Profit-only: safety net (%)', 'po.minWin': 'Profit-only: lowest past win rate (%)' };
 const SET_SKIP = new Set(['addedIndices', 'addedBrent', 'po']);
 function compareDemo() {
@@ -757,14 +757,13 @@ const server = http.createServer(async (req, res) => {
         settings.po = { ...EIOCore.poOf(settings), lock: v }; settings.po.trail = v / 2; save();
         tick(true); return send(res, 200, { ok: true, settings });
       }
-      if (p === '/api/copy-demo-settings') { // Real only: copy the Demo account's saved settings into Real (auto-trading stays as it is on Real)
+      if (p === '/api/copy-demo-settings') { // Real only: copy the Demo account's saved settings into Real (auto-trading and the market list stay as they are on Real)
         if ((process.env.EIO_LABEL || '') !== 'Real') return send(res, 400, { error: 'Copying Demo settings is only possible on the Real account.' });
         let saved; try { saved = JSON.parse(fs.readFileSync(path.join(DATA, '..', 'demo', 'state.json'), 'utf8')); } catch (e) { return send(res, 400, { error: 'No saved Demo settings were found on the server.' }); }
         const from = Object.assign({}, EIOCore.DEFAULT_SETTINGS, JSON.parse(JSON.stringify(saved.settings || {})));
-        const wasProfit = settings.strategy === 'profit', keep = { autoTrade: settings.autoTrade, addedIndices: settings.addedIndices, addedBrent: settings.addedBrent };
+        const wasProfit = settings.strategy === 'profit', keep = { autoTrade: settings.autoTrade, watch: settings.watch, addedIndices: settings.addedIndices, addedBrent: settings.addedBrent };
         for (const k of Object.keys(settings)) if (!(k in from) && !(k in keep)) delete settings[k];
         Object.assign(settings, from, keep);
-        if (Array.isArray(settings.watch)) settings.watch = [...new Set(settings.watch.filter(x => EIOCore.KNOWN[x] && (!st.instNames || st.instNames.includes(x))))].slice(0, 20);
         if (settings.strategy === 'profit') { settings.po = EIOCore.poOf(settings); if (!wasProfit) poReset(); }
         log('settings copied from Demo'); save(); tick(true); return send(res, 200, { ok: true, settings });
       }
