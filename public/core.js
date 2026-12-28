@@ -178,6 +178,9 @@ function EIOCore(env){
   const RV=d.a.rev&&d.a.rev.last,OB=d.a.obos||{};
   if(isPO()&&S().reversal!==false&&RV&&(!RANK[grade(sc)]||strat==='rebound'||(sc>0?OB.ob:OB.os))){strat='reversal';sc=RV.score;why.length=0;warn.length=0;why.push(...RV.why);warn.push(...RV.warn)}
   const g=grade(sc),dir=Math.sign(sc);
+  // news check: when the latest news (under 6 hours old, 60%+ confidence) points against this direction, no trade opens, whatever rule found the signal
+  const AIn=st.ai&&st.ai[sym],NB=!!(dir&&AIn&&now()-AIn.ts<6*36e5&&(+AIn.confidence||0)>=60&&(AIn.bias==='bullish'?1:AIn.bias==='bearish'?-1:0)===-dir);
+  if(NB){newsC=1;if(!warn.some(w=>/latest news points the other way/.test(w)))warn.push(`The latest news points the other way (${AIn.bias})`)} // also for reversal trades, whose warnings were reset above
   const HT=d.a.htf,VR=d.a.vol&&d.a.vol.ratio,SK=(isPO()?'Profit-only ':'')+strat,SP=st.stratPaused&&st.stratPaused[SK],SB=RANK[g]?sameBet(sym,dir):null,MH=st.monthHalf===monthKey(),turned=strat==='trend'&&L.turned;
   if(HT&&HT.have&&dir){if(HT.d*dir>=2)why.push(`The daily trend is ${dir>0?'up':'down'} too${HT.w*dir>=1?', and so is the weekly':''}`);else if(HT.d*dir<=-1)warn.push(`The daily trend points ${dir>0?'down':'up'}`);if(HT.w*dir<=-1&&HT.d*dir>-2)warn.push(`The weekly trend points ${dir>0?'down':'up'}`)}
   const sizeNotes=[]; // shown with the warnings, but they only change the size, not the confidence
@@ -205,6 +208,7 @@ function EIOCore(env){
   else if(mine&&!rev&&!add&&!hedge)A=[`You're in a ${mine.dir>0?'BUY':'SELL'} trade`,'Easy Odds is managing it for you. See "Your open trades".','mute'];
   else if(st.account&&st.account.hedging===false&&(st.others||[]).some(t=>t.sym===sym&&Math.sign(t.units)===-dir)){const o=st.others.find(t=>t.sym===sym&&Math.sign(t.units)===-dir);A=[`Your own ${o.units>0?'BUY':'SELL'} trade is in the way`,'Your OANDA account doesn\'t allow opposite trades on the same market (hedging is off), so a '+(dir>0?'BUY':'SELL')+' here would close your own trade instead. Easy Odds won\'t open another trade on this market, in either direction, until that one is closed.','mute']}
   else if(RANK[g]&&HT&&HT.have&&HT.d*dir<=-2&&HT.w*dir<=-1)A=[`Wait: against the daily and weekly trend`,`Both the daily and the weekly trend point ${dir>0?'down':'up'}, so a ${dir>0?'buy':'sell'} here is fighting the bigger picture. Easy Odds doesn't take these.`,'mute'];
+  else if(RANK[g]&&NB)A=[`Wait: the news points the other way`,`The latest news check (${tloc(AIn.ts)}) reads ${m.name} as ${AIn.bias} (${AIn.confidence}% confidence), so a ${dir>0?'buy':'sell'} here goes against it. Easy Odds waits.`,'mute'];
   else if(RANK[g]&&SP)A=[`${SK[0].toUpperCase()+SK.slice(1)} trades are paused`,`They lost money over their last ${SP.n} trades (${SP.avgR.toFixed(2)}R on average), so Easy Odds has stopped using them until results improve.`,'mute'];
   else if(SB)A=[`A similar trade is already open`,`You already have ${SB.n} trade${SB.n>1?'s':''} ${BET_NAME[SB.k]}. More of the same would be one bigger bet, so Easy Odds waits.`,'mute'];
   else if(RANK[g]&&VR>=4)A=[`Wait: an unusually wild market`,`${m.name} has moved ${VR.toFixed(1)} times its normal daily range in the last 24 hours. Easy Odds sits out days like this.`,'mute'];
