@@ -49,7 +49,7 @@ function poCutsOn(tz,t,P){const [y,mo,d]=ymd(tz,t),out=[],day=`${y}-${mo}-${d}`;
 const modeOf=s=>s.strategy==='profit'?'profit':Object.keys(MODES).find(k=>MODE_KEYS.every(f=>MODES[k][f]===s[f]))||'custom';
 const DEFAULT_SETTINGS={strategy:'normal',reversal:true,tz:'Australia/Adelaide',risk:1,dayLimit:3,maxOpen:2,alertRank:2,autoTrade:false,confirm:true,
  maxPerDay:4,lossPause:2,goodSessions:true,summaryHour:7,
- targetDay:0,targetWeek:0,targetMonth:0,afterTarget:'continue',smartSize:true,rebound:false,fastTurn:false,strongMove:false,extraTrades:false,maxMarginPct:20,sweepOn:true,sweepPct:50,weeklyReport:true,monthlyReport:true,
+ targetDay:0,targetWeek:0,targetMonth:0,afterTarget:'continue',smartSize:true,rebound:false,fastTurn:false,strongMove:false,extraTrades:false,newsTrend:false,maxMarginPct:20,sweepOn:true,sweepPct:50,weeklyReport:true,monthlyReport:true,
  watch:['XAU_USD','WTICO_USD','BCO_USD','EUR_USD','GBP_USD','USD_JPY','AUD_USD']};
 
 function EIOCore(env){
@@ -176,7 +176,11 @@ function EIOCore(env){
    const aiR=st.ai&&st.ai[sym];if(aiR&&now()-aiR.ts<6*36e5){const ab=aiR.bias==='bullish'?1:aiR.bias==='bearish'?-1:0;if(ab&&ab!==Math.sign(sc)&&(+aiR.confidence||0)>=60){newsC=1;warn.push(`The latest news points the other way (${aiR.bias})`)}}}
   // Reversal (Profit-only): after an overbought/oversold stretch, trade the confirmed turn instead of chasing the move
   const RV=d.a.rev&&d.a.rev.last,OB=d.a.obos||{};
-  if(isPO()&&S().reversal!==false&&RV&&(!RANK[grade(sc)]||strat==='rebound'||(sc>0?OB.ob:OB.os))){strat='reversal';sc=RV.score;why.length=0;warn.length=0;why.push(...RV.why);warn.push(...RV.warn)}
+  // "News-backed trend trades" switch: when fresh, confident news agrees with a trend signal, take the trend trade instead of waiting for an overbought/oversold stretch to ease or switching to a reversal
+  const NX=st.ai&&st.ai[sym],newsDir=NX&&now()-NX.ts<6*36e5&&(+NX.confidence||0)>=60?(NX.bias==='bullish'?1:NX.bias==='bearish'?-1:0):0;
+  const NT=!!(isPO()&&S().newsTrend&&strat==='trend'&&newsDir&&newsDir===Math.sign(sc));
+  if(NT&&(sc>0?OB.ob:OB.os))why.push('The latest news backs this move, so Easy Odds trades it instead of waiting for the stretch to ease (News-backed trend trades)');
+  if(isPO()&&S().reversal!==false&&RV&&!NT&&(!RANK[grade(sc)]||strat==='rebound'||(sc>0?OB.ob:OB.os))){strat='reversal';sc=RV.score;why.length=0;warn.length=0;why.push(...RV.why);warn.push(...RV.warn)}
   const g=grade(sc),dir=Math.sign(sc);
   // news check: when the latest news (under 6 hours old, 60%+ confidence) points against this direction, no trade opens, whatever rule found the signal
   const AIn=st.ai&&st.ai[sym],NB=!!(dir&&AIn&&now()-AIn.ts<6*36e5&&(+AIn.confidence||0)>=60&&(AIn.bias==='bullish'?1:AIn.bias==='bearish'?-1:0)===-dir);
@@ -213,7 +217,7 @@ function EIOCore(env){
   else if(SB)A=[`A similar trade is already open`,`You already have ${SB.n} trade${SB.n>1?'s':''} ${BET_NAME[SB.k]}. More of the same would be one bigger bet, so Easy Odds waits.`,'mute'];
   else if(RANK[g]&&VR>=4)A=[`Wait: an unusually wild market`,`${m.name} has moved ${VR.toFixed(1)} times its normal daily range in the last 24 hours. Easy Odds sits out days like this.`,'mute'];
   else if(POon&&st.po&&st.po.rest&&st.po.rest[sym]>now())A=[`Resting ${m.name}`,`Its last Profit-only trade closed at a loss, so Easy Odds leaves it alone until ${tloc(st.po.rest[sym])} and gives the slot to another market instead.`,'mute'];
-  else if(POon&&RANK[g]&&!(strat==='trend'&&d.a.last&&d.a.last.strong&&Math.sign(d.a.last.score)===dir)&&(dir>0?d.a.obos&&d.a.obos.ob:d.a.obos&&d.a.obos.os))A=[`Wait: ${m.name} looks ${dir>0?'overbought':'oversold'}`,`${(dir>0?d.a.obos.ob:d.a.obos.os).join(', ')}. It has already ${dir>0?'risen':'fallen'} a long way, so ${dir>0?'buying':'selling'} now risks it turning straight back. Easy Odds waits for it to settle.`,'mute'];
+  else if(POon&&RANK[g]&&!NT&&!(strat==='trend'&&d.a.last&&d.a.last.strong&&Math.sign(d.a.last.score)===dir)&&(dir>0?d.a.obos&&d.a.obos.ob:d.a.obos&&d.a.obos.os))A=[`Wait: ${m.name} looks ${dir>0?'overbought':'oversold'}`,`${(dir>0?d.a.obos.ob:d.a.obos.os).join(', ')}. It has already ${dir>0?'risen':'fallen'} a long way, so ${dir>0?'buying':'selling'} now risks it turning straight back. Easy Odds waits for it to settle.`,'mute'];
   else if(POon&&RANK[g]&&strat==='reversal'&&(!PHx||PHx.n<(sym==='XAU_USD'?8:6)))A=[`Possible turn on ${m.name}, not proven yet`,`${m.name} looks ready to swing back after an ${dir<0?'overbought':'oversold'} move, but the replay found only ${PHx?PHx.n:0} past reversal trades on this market. Not enough to trust it yet.`,'mute'];
   else if(POon&&RANK[g]&&PHx&&PHx.n>=(strat==='reversal'?(sym==='XAU_USD'?8:6):10)&&(PHx.win<poOf(S()).minWin/100||PHx.avg<=0||(PHe&&PHe.n>=(strat==='reversal'?6:10)&&(PHe.win<poOf(S()).minWin/100||PHe.avg<=0))))A=[`Skip ${m.name} for Profit-only`,`Replaying the last ${Math.round(PH.days/7)} weeks: ${PHx.wins} of ${PHx.n} similar ${strat==='reversal'?'reversal trades':PHx===PHd?(dir>0?'buys':'sells'):'trades'} ended in profit, average ${PHx.avg>=0?'+':''}${PHx.avg.toFixed(1)}% of the money committed${PHx.disasters?`, ${PHx.disasters} hit the disaster stop`:''}. Not good enough.`,'mute'];
   else if(POon&&RANK[g]&&PHr&&PHr.n>=4&&PHr.avg<0)A=[`Skip ${m.name} for now`,`It worked over the whole replay, but the last 2 weeks turned negative: ${PHr.wins} of ${PHr.n} similar trades ended in profit, average ${PHr.avg.toFixed(1)}% of the money committed. Easy Odds waits until it recovers.`,'mute'];

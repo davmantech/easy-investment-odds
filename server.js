@@ -651,7 +651,7 @@ const VERSION = (process.env.RENDER_GIT_COMMIT || '').slice(0, 7) || require('./
 const SET_LABELS = { strategy: 'Risk mode', risk: 'Risk per trade (%)', dayLimit: 'Daily loss limit (%)', maxOpen: 'Most open trades', alertRank: 'Lowest confidence to trade',
   autoTrade: 'Auto-trading (not copied)', confirm: 'Confirm before placing', maxPerDay: 'Most trades per day', lossPause: 'Pause after losses in a row', goodSessions: 'Only trade in good hours',
   summaryHour: 'Daily summary hour', targetDay: 'Daily profit target', targetWeek: 'Weekly profit target', targetMonth: 'Monthly profit target', afterTarget: 'After a target is hit',
-  smartSize: 'Smart trade size', rebound: 'Rebound trades', reversal: 'Reversal trades', fastTurn: 'Faster turns', strongMove: 'Strong-move trades', extraTrades: 'Extra trades',
+  smartSize: 'Smart trade size', rebound: 'Rebound trades', reversal: 'Reversal trades', fastTurn: 'Faster turns', strongMove: 'Strong-move trades', extraTrades: 'Extra trades', newsTrend: 'News-backed trend trades',
   maxMarginPct: 'Most margin per trade (%)', sweepOn: 'Pay yourself reminder', sweepPct: 'Pay yourself (% of profit)', weeklyReport: 'Weekly report', monthlyReport: 'Monthly report',
   tz: 'Time zone', watch: 'Markets watched (not copied)', 'po.margin': 'Profit-only: committed per trade (%)', 'po.lock': 'Profit-only: profit lock (%)', 'po.trail': 'Profit-only: trail (%)',
   'po.slots': 'Profit-only: positions at once', 'po.net': 'Profit-only: safety net (%)', 'po.minWin': 'Profit-only: lowest past win rate (%)' };
@@ -790,6 +790,7 @@ const server = http.createServer(async (req, res) => {
         if (b.fastTurn !== undefined) settings.fastTurn = !!b.fastTurn;
         if (b.strongMove !== undefined) settings.strongMove = !!b.strongMove;
         if (b.extraTrades !== undefined) settings.extraTrades = !!b.extraTrades;
+        if (b.newsTrend !== undefined) settings.newsTrend = !!b.newsTrend;
         if (b.sweepOn !== undefined) settings.sweepOn = !!b.sweepOn; settings.sweepPct = Math.round(num(b.sweepPct, 5, 100, settings.sweepPct));
         if (['continue', 'halfTP', 'halfBoth'].includes(b.afterTarget)) settings.afterTarget = b.afterTarget; if (b.weeklyReport !== undefined) settings.weeklyReport = !!b.weeklyReport; if (b.monthlyReport !== undefined) settings.monthlyReport = !!b.monthlyReport;
         settings.goodSessions = b.goodSessions !== undefined ? !!b.goodSessions : settings.goodSessions; settings.summaryHour = Math.round(num(b.summaryHour, -1, 23, settings.summaryHour));

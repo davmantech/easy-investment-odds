@@ -26,4 +26,21 @@ const news=(d,conf=70,ageH=1)=>({EUR_USD:{ts:end-ageH*36e5,bias:bias(d),confiden
  ok(p.strategy==='reversal'||/reversal|turn/i.test(JSON.stringify(p.why)),'the reversal rule is used for this signal — '+p.strategy);
  ok(!p.go&&/news points the other way/.test(p.action)&&p.warn.some(w=>/news points the other way/.test(w)),'a reversal trade against the news: no trade, and the news warning is kept — '+p.action+' | '+JSON.stringify(p.warn));
  const {st:s2,C:C2}=mk({ai:news(-dir),po:{permits:4}},PO);s2.data.EUR_USD=D(ar);const p2=C2.decide('EUR_USD');ok(!/news points the other way/.test(p2.action),'a reversal trade with the news is not blocked by it — '+p2.action);}
+// "News-backed trend trades" switch (Profit-only): news agrees with a trend signal in a stretched market
+{const base={...set,strategy:'profit',reversal:true,po:{margin:10}};
+ const ar={...a,obos:dir>0?{ob:['RSI 80'],os:null}:{ob:null,os:['RSI 20']},rev:{last:{score:-dir*85,why:['Turned back after a stretch'],warn:[]}}};
+ const run=(settings,ai)=>{const {st,C}=mk({ai,po:{permits:4}},settings);st.data.EUR_USD=D(ar);return C.decide('EUR_USD')};
+ const off=run(base,news(dir));
+ ok(!off.go,'switch off: stretched market, news with the trend -> no trend trade (reversal against the news is blocked) — '+off.action);
+ const on=run({...base,newsTrend:true},news(dir));
+ ok(on.go&&Math.sign(on.score)===dir&&on.strategy!=='reversal'&&on.why.some(w=>/news backs this move/.test(w)),'switch on: the trend trade is taken with the news, despite the stretch — '+on.action+' · '+on.strategy);
+ const onAgainst=run({...base,newsTrend:true},news(-dir));
+ ok(!(onAgainst.go&&Math.sign(onAgainst.score)===dir),'switch on, news against the trend: no trend trade — '+onAgainst.action);
+ const onNone=run({...base,newsTrend:true},undefined);
+ ok(!(onNone.go&&Math.sign(onNone.score)===dir),'switch on, no news: still waits or trades the reversal as before — '+onNone.action);
+ const onLow=run({...base,newsTrend:true},news(dir,50));
+ ok(!(onLow.go&&Math.sign(onLow.score)===dir),'switch on, news only 50% confident: no change — '+onLow.action);
+ const normal=(()=>{const {st,C}=mk({ai:news(dir)},{...set,newsTrend:true});st.data.EUR_USD=D(ar);return C.decide('EUR_USD')})();
+ ok(!normal.why.some(w=>/news backs this move/.test(w)),'switch on, Low/Medium/High modes: not affected');
+ ok(EIOCore.DEFAULT_SETTINGS.newsTrend===false,'the switch is off by default');}
 console.log(`news: ${pass} passed, ${fail} failed`);process.exit(fail?1:0);
