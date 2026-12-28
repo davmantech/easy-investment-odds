@@ -13,14 +13,14 @@ const call=async(p,body)=>{const r=await fetch(B+p,{method:body?'POST':'GET',hea
  s=await call('/api/state');console.log('Demo now:',JSON.stringify({strategy:s.settings.strategy,rebound:s.settings.rebound,watch:s.settings.watch,po:s.settings.po&&{lock:s.settings.po.lock,margin:s.settings.po.margin},auto:s.settings.autoTrade}));
  await new Promise(r=>setTimeout(r,3500)); // let Demo save to disk
  await call('/api/account',{acct:'real'});
- s=await call('/api/state');console.log('Real before:',JSON.stringify({strategy:s.settings.strategy,rebound:s.settings.rebound,n:s.settings.watch.length,auto:s.settings.autoTrade}));
+ s=await call('/api/state');const realWatch=JSON.stringify(s.settings.watch);console.log('Real before:',JSON.stringify({strategy:s.settings.strategy,rebound:s.settings.rebound,n:s.settings.watch.length,auto:s.settings.autoTrade}));
  const cmp=await call('/api/compare-demo');console.log('compare:',JSON.stringify(cmp).slice(0,700));
  ok(cmp.ok&&cmp.diffs.length>0,'Real sees differences from Demo');
  const r=await call("/api/copy-demo-settings",{});ok(r.ok,'copy worked '+(r.error||''));
  s=await call('/api/state');const c2=await call('/api/compare-demo');
  console.log('Real after:',JSON.stringify({strategy:s.settings.strategy,rebound:s.settings.rebound,watch:s.settings.watch,po:s.settings.po&&{lock:s.settings.po.lock,margin:s.settings.po.margin},auto:s.settings.autoTrade}));
  ok(c2.diffs.filter(d=>d.key!=='autoTrade'&&d.key!=='watch').length===0,'after copying, only auto-trading and the market list differ: '+JSON.stringify(c2.diffs.map(d=>d.key)));
- ok(s.settings.watch.length===14&&!s.settings.watch.every(x=>['XAU_USD','EUR_USD','GBP_USD','USD_JPY'].includes(x)),'Real keeps its own market list ('+s.settings.watch.length+' markets)');
+ ok(JSON.stringify(s.settings.watch)===realWatch&&realWatch!==JSON.stringify(['XAU_USD','EUR_USD','GBP_USD','USD_JPY']),'Real keeps its own market list ('+s.settings.watch.length+' markets)');
  ok(s.settings.autoTrade===false,'auto-trading on Real was left as it was (off)');
  await call('/api/account',{acct:'demo'});const d2=await call('/api/compare-demo');ok(!d2.ok,'on Demo the comparison says it is for Real only');
  console.log(`copy: ${pass} passed, ${fail} failed`);proc.kill();process.exit(fail?1:0)})().catch(e=>{console.log('FAIL error '+e.message);proc.kill();process.exit(1)});

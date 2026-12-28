@@ -29,6 +29,7 @@ const saved = (() => { try { return JSON.parse(fs.readFileSync(FILE, 'utf8')); }
 const settings = Object.assign({}, EIOCore.DEFAULT_SETTINGS, saved.settings || {});
 // one-time: add Brent crude oil to the watchlist (requested 7 Dec 2026)
 if (!settings.addedIndices) { for (const s of EIOCore.ADDED_MARKETS) if (!settings.watch.includes(s) && settings.watch.length < 20) settings.watch.push(s); settings.addedIndices = true; } // stock indices, natural gas and Bitcoin
+if (settings.watch.some(x => EIOCore.REMOVED_MARKETS.includes(x))) settings.watch = settings.watch.filter(x => !EIOCore.REMOVED_MARKETS.includes(x)); // stock indices and Bitcoin were taken out of Easy Odds
 if (!settings.addedBrent) { if (!settings.watch.includes('BCO_USD') && settings.watch.length < 10) settings.watch.push('BCO_USD'); settings.addedBrent = true; }
 if ('stopAtTarget' in settings) { if (!saved.settings || saved.settings.afterTarget === undefined) settings.afterTarget = settings.stopAtTarget ? 'stop' : 'continue'; delete settings.stopAtTarget; }
 const st = { data: {}, ai: saved.ai || {}, groups: saved.groups || [], alerts: saved.alerts || [], last: saved.last || {}, lastAlert: saved.lastAlert || {},

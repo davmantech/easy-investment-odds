@@ -21,14 +21,10 @@ const KNOWN={
  'USD_CHF':{name:'US dollar / Swiss franc',unit:'US dollars',lot:100000,base:.88,vol:.0004,fx:1,spread:.0002},
  'USD_CAD':{name:'US dollar / Canadian dollar',unit:'US dollars',lot:100000,base:1.37,vol:.00035,fx:1,spread:.0002},
  'NZD_USD':{name:'Kiwi dollar / US dollar',unit:'Kiwi dollars',lot:100000,base:.59,vol:.0005,fx:1,spread:.0002},
- 'NAS100_USD':{name:'US Nasdaq 100',unit:'index units',lot:1,base:21000,vol:.0012,spread:1.5,lev:20,idx:1},
- 'US30_USD':{name:'US Wall St 30',unit:'index units',lot:1,base:44000,vol:.001,spread:2.5,lev:20,idx:1},
- 'SPX500_USD':{name:'US S&P 500',unit:'index units',lot:1,base:6000,vol:.001,spread:.5,lev:20,idx:1},
- 'AU200_AUD':{name:'Australia 200',unit:'index units',lot:1,base:8300,vol:.0008,spread:1,lev:20,idx:1},
- 'DE30_EUR':{name:'Germany 30',unit:'index units',lot:1,base:20000,vol:.001,spread:1.5,lev:20,idx:1},
- 'NATGAS_USD':{name:'Natural gas',unit:'MMBtu',lot:10000,base:3.5,vol:.003,spread:.005,lev:10},
- 'BTC_USD':{name:'Bitcoin',unit:'bitcoin',lot:1,base:100000,vol:.003,spread:80,lev:2,crypto:1}};
-const ADDED_MARKETS=['NAS100_USD','US30_USD','SPX500_USD','AU200_AUD','DE30_EUR','NATGAS_USD','BTC_USD'];
+ 'NATGAS_USD':{name:'Natural gas',unit:'MMBtu',lot:10000,base:3.5,vol:.003,spread:.005,lev:10}};
+const ADDED_MARKETS=['NATGAS_USD'];
+// taken out of Easy Odds (Dec 2026): stock indices and Bitcoin; they're removed from every watchlist when the server starts
+const REMOVED_MARKETS=['NAS100_USD','US30_USD','SPX500_USD','AU200_AUD','DE30_EUR','BTC_USD'];
 // One-tap risk modes: each sets this bundle of safety settings. Changing any of them by hand makes the mode "Custom".
 const MODES={
  low:{label:'Low risk',risk:.5,dayLimit:1.5,maxOpen:1,alertRank:3,rebound:false,maxMarginPct:10,lossPause:2,maxPerDay:3},
@@ -281,6 +277,6 @@ function EIOCore(env){
 
  return {nextPeriodStart,tdate,betKey,sameBet,rollLabel,reopenAfterBreak,leverage,symOpen,kindOf,nextOpen,isWeekendClose,openLabel,KNOWN,DEFAULT_SETTINGS,meta,quoteToUSD,fp,money,tloc,etParts,marketOpen,calendarRisk,sessions,sessionOf,hKey,hLab,WD,etWd,patterns,sigH,activity,hourNow,aiTime,usdStrength,groups,todayPL,openLoss,dayRoom,locked,decide,tapText,grade,RANK}
 }
-EIOCore.KNOWN=KNOWN;EIOCore.ADDED_MARKETS=ADDED_MARKETS;EIOCore.MODES=MODES;EIOCore.MODE_KEYS=MODE_KEYS;EIOCore.modeOf=modeOf;EIOCore.PO_DEFAULT=PO_DEFAULT;EIOCore.poOf=poOf;EIOCore.poTimes=poTimes;EIOCore.wallToUTC=wallToUTC;EIOCore.poCutsOn=poCutsOn;EIOCore.DEFAULT_SETTINGS=DEFAULT_SETTINGS;
+EIOCore.KNOWN=KNOWN;EIOCore.ADDED_MARKETS=ADDED_MARKETS;EIOCore.REMOVED_MARKETS=REMOVED_MARKETS;EIOCore.MODES=MODES;EIOCore.MODE_KEYS=MODE_KEYS;EIOCore.modeOf=modeOf;EIOCore.PO_DEFAULT=PO_DEFAULT;EIOCore.poOf=poOf;EIOCore.poTimes=poTimes;EIOCore.wallToUTC=wallToUTC;EIOCore.poCutsOn=poCutsOn;EIOCore.DEFAULT_SETTINGS=DEFAULT_SETTINGS;
 if(typeof module!=='undefined')module.exports=EIOCore;else root.EIOCore=EIOCore;
 })(typeof window!=='undefined'?window:globalThis);
