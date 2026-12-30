@@ -3,14 +3,14 @@ services:
   - type: web
     name: easy-investment-odds
     runtime: node
-    plan: 0.5c-512mb       # small always-on server (0.5 CPU, 512 MB); the free plan sleeps and would miss alerts
+    plan: 1c-2g            # always-on server (1 CPU, 2 GB), upgraded Dec 2026 for speed and room for Demo + Real; the free plan sleeps and would miss alerts
     region: singapore        # closest Render region to Adelaide
     buildCommand: npm install --omit=dev
     startCommand: node server.js
     healthCheckPath: /
     envVars:
-      - key: OANDA_ENV
-        value: practice
+      - key: OANDA_ENV        # set in the Render dashboard (live for real money); sync: false so a blueprint sync never resets it
+        sync: false
       - key: OANDA_TOKEN
         sync: false
       - key: OANDA_ACCOUNT_ID
