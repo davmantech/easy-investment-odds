@@ -154,7 +154,7 @@ body.chartfull{overflow:hidden}body.chartfull .tabs{display:none!important}
 body.chartfull #chartBox{position:fixed;inset:0;z-index:60;background:var(--bg);gap:8px;padding:calc(8px + env(safe-area-inset-top)) max(10px,env(safe-area-inset-right)) calc(8px + env(safe-area-inset-bottom)) max(10px,env(safe-area-inset-left))}
 body.chartfull #chartBox .fig{flex:1;min-height:0}body.chartfull #chartBox>.row:last-child{margin-top:0!important}.tfs button{min-height:38px;padding:0 10px}.tfs button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
 .fig{position:relative;min-height:360px;background:var(--panel);border:1px solid var(--line);border-radius:14px;overflow:hidden}
-.fig>canvas{position:absolute;inset:0;width:100%;height:100%}#hov{cursor:crosshair;touch-action:pan-y}
+.fig>canvas{position:absolute;inset:0;width:100%;height:100%}#hov{cursor:crosshair;touch-action:pan-y}/* pan-y: one finger scrolls the page, two fingers pinch-zoom the chart */
 @media(max-width:600px){.fig{min-height:280px}}
 .tip{position:absolute;z-index:3;width:250px;max-width:calc(100% - 16px);background:var(--panel);border:1px solid var(--ink);border-radius:10px;padding:10px 12px;font-size:13px;line-height:1.45;box-shadow:0 8px 24px rgba(0,0,0,.25);pointer-events:none}
 .tip b.h{display:block;font-family:"Inter Tight",Inter,sans-serif;font-size:14px;margin-bottom:4px}.tip table{width:100%;border-collapse:collapse}.tip td{padding:1px 0}.tip td:last-child{text-align:right}.tip p{margin:6px 0 0;color:var(--mute)}
@@ -506,7 +506,7 @@ function renderDetail(){if(document.activeElement&&document.activeElement.id==='
  <div class="chartbox" id="chartBox"><div class="row" style="justify-content:space-between"><span class="small mute">${st.full?`<b style="color:var(--ink);font-size:15px">${esc(x.name)}</b> · `:''}${D.marketOpen&&x.open!==false?'<span class="dot on" style="display:inline-block;vertical-align:middle"></span> Live <b class="num" id="livePx" style="color:var(--ink)">'+fp(x.price)+'</b> · ':''}Drag the chart sideways to look back. Tap for details.</span></div>
   <div class="row chartctl"><label class="tfpick"><span class="small mute">Period</span><select id="tfSel" aria-label="Chart timeframe">${['5s','15s','30s','1m','2m','5m','10m','15m','1h','4h'].map(t=>`<option value="${t}" ${st.tf===t?'selected':''}>${{'5s':'5 seconds','15s':'15 seconds','30s':'30 seconds','1m':'1 minute','2m':'2 minutes','5m':'5 minutes','10m':'10 minutes','15m':'15 minutes','1h':'1 hour','4h':'4 hours'}[t]}</option>`).join('')}</select></label><button id="bFull" class="fullbtn" aria-label="${st.full?'Close full screen':'Full screen chart'}">${st.full?'✕ Close':'⛶ Full screen'}</button></div>
  <div class="fig"><canvas id="chart" aria-label="Price chart"></canvas><canvas id="hov" aria-hidden="true"></canvas><div class="tip" id="tip" hidden></div></div>
- <div class="row" style="justify-content:space-between;margin-top:-8px"><span class="row"><button id="panL" style="min-height:36px" aria-label="Show earlier">◀ Earlier</button><button id="panR" style="min-height:36px" aria-label="Show later">Later ▶</button><button id="panNow" style="min-height:36px">Now</button></span><span class="small mute num" id="panLab"></span></div></div>
+ <div class="row" style="justify-content:space-between;margin-top:-8px"><span class="row"><button id="panL" style="min-height:36px" aria-label="Show earlier">◀ Earlier</button><button id="panR" style="min-height:36px" aria-label="Show later">Later ▶</button><button id="panNow" style="min-height:36px">Now</button><button id="zOut" style="min-height:36px;min-width:40px" aria-label="Zoom out: show more candles">−</button><button id="zIn" style="min-height:36px;min-width:40px" aria-label="Zoom in: show fewer candles">+</button></span><span class="small mute num" id="panLab"></span></div></div>
  <details class="expert" id="expert" ${st.expert?'open':''}><summary>Expert details: indicators, track record, time-of-day patterns, full news report</summary><div class="grid2">${expertHTML(x)}</div></details>`;
  $('#expert').addEventListener('toggle',e=>{st.expert=e.target.open});
  $('#bFull').addEventListener('click',()=>chartFull(!st.full));
@@ -592,11 +592,11 @@ function drawChart(){const cv=$('#chart');if(!cv)return;const box=cv.parentEleme
  const x0=mk(st.sel);if(!x0||!x0.chart)return;const p=x0.plan;let ch=x0.chart[st.tf];
  if(isSmall(st.tf)){const sm=st.small[st.sel+':'+st.tf];if(!sm){g.fillStyle=color('#cMute');g.font='14px Inter,sans-serif';g.fillText(`Loading ${st.tf} prices…`,16,28);loadSmall();return}ch=sm}
  const C={up:color('#cUp'),dn:color('#cDown'),ink:color('#cInk'),mute:color('#cMute'),line:color('#cLine'),acc:color('#cAcc'),warn:color('#cWarn')};
- const all=ch.b,N=Math.min(all.length,W<520?60:110);st.off=Math.max(0,Math.min(Math.round(st.off||0),all.length-N));const s0=all.length-N-st.off,vis=all.slice(s0,s0+N).map(b=>({t:b[0],o:b[1],h:b[2],l:b[3],c:b[4]}));
+ const all=ch.b,N=Math.min(all.length,Math.max(15,Math.round((W<520?60:110)/(st.zoom||1))));st.off=Math.max(0,Math.min(Math.round(st.off||0),all.length-N));const s0=all.length-N-st.off,vis=all.slice(s0,s0+N).map(b=>({t:b[0],o:b[1],h:b[2],l:b[3],c:b[4]}));
  const E1=ch.e20.slice(s0,s0+N),E2=ch.e50.slice(s0,s0+N),SC=ch.sc?ch.sc.slice(s0,s0+N):null,atEnd=st.off===0;
  const g0=D.groups.find(q=>q.sym===st.sel);
  const lv=(g0?(g0.mode==='profit'?[[g0.lockAt,g0.locked?'Lock':'Lock at',C.up],[g0.entry,'Entry',C.ink]]:[[g0.tp2,'TP2',C.up],[g0.tp1,'TP1',C.up],[g0.entry,'Entry',C.ink],[g0.beMoved?g0.entry:g0.sl,'Stop',C.dn]]):p&&p.go?(p.mode==='profit'?[[p.lockAt,'Lock at',C.up],[p.entry,'Entry',C.ink]]:[[p.tp2,'TP2',C.up],[p.tp1,'TP1',C.up],[p.entry,'Entry',C.ink],[p.sl,'Stop',C.dn]]):[]).filter(([v])=>v!=null);
- let lo=Math.min(...vis.map(b=>b.l)),hi=Math.max(...vis.map(b=>b.h));if(atEnd)for(const [v] of lv){lo=Math.min(lo,v);hi=Math.max(hi,v)}const pad=(hi-lo)*.06||1;lo-=pad;hi+=pad;
+ let lo=Math.min(...vis.map(b=>b.l)),hi=Math.max(...vis.map(b=>b.h));if(atEnd){const r0=hi-lo||Math.abs(hi)*1e-4||1e-9;for(const [v] of lv){const nl=Math.min(lo,v),nh=Math.max(hi,v);if(nh-nl<=r0*3){lo=nl;hi=nh}}} /* only make room for trade lines that keep the candles readable; farther ones get an edge label */const pad=(hi-lo)*.06||1;lo-=pad;hi+=pad;
  const Rm=W<520?84:104,T=14,B=26,Lm=8,pw=W-Lm-Rm,ph=H-T-B,x=i=>Lm+(i+.5)*pw/N,y=v=>T+(hi-v)/(hi-lo)*ph;
  g.font='12px Inter,sans-serif';g.textBaseline='middle';
  for(let k=0;k<=4;k++){const v=lo+(hi-lo)*k/4,yy=y(v);g.strokeStyle=C.line;g.lineWidth=1;g.beginPath();g.moveTo(Lm,yy);g.lineTo(Lm+pw,yy);g.stroke();g.fillStyle=C.mute;g.fillText(fp(v,hi),Lm+pw+6,yy)}
@@ -605,7 +605,10 @@ function drawChart(){const cv=$('#chart');if(!cv)return;const box=cv.parentEleme
  vis.forEach((b,i)=>{const col=b.c>=b.o?C.up:C.dn;g.strokeStyle=col;g.fillStyle=col;g.beginPath();g.moveTo(x(i),y(b.h));g.lineTo(x(i),y(b.l));g.stroke();const y1=y(Math.max(b.o,b.c)),y2=y(Math.min(b.o,b.c));g.fillRect(x(i)-cw/2,y1,cw,Math.max(1,y2-y1))});
  [[E1,C.acc],[E2,C.warn]].forEach(([E,col])=>{g.strokeStyle=col;g.lineWidth=1.6;g.beginPath();let on=false;for(let i=0;i<N;i++){const v=E[i];if(v==null||isNaN(v)){on=false;continue}on?g.lineTo(x(i),y(v)):g.moveTo(x(i),y(v));on=true}g.stroke()});
  g.textBaseline='middle';let lastY=-99;{const lb=all[all.length-1];if(lb)lv.push([lb[4],'',lb[4]>=lb[1]?C.up:C.dn,1])} /* current price line, always shown */lv.sort((a,b)=>b[0]-a[0]);
- for(const [v,lab,col,cur] of lv){if(v<lo||v>hi)continue;const yy=y(v);g.setLineDash(cur?[2,3]:[5,4]);g.strokeStyle=col;g.lineWidth=cur?1:1.2;g.beginPath();g.moveTo(Lm,yy);g.lineTo(Lm+pw,yy);g.stroke();g.setLineDash([]);
+ let offUp=0,offDn=0;for(const [v,lab,col,cur] of lv){const off=cur?0:v>hi?1:v<lo?-1:0;if(off&&!atEnd)continue;
+  if(off){const tx=`${off>0?'↑':'↓'} ${lab} ${fp(v,hi)}`,f0=g.font,a0=g.textAlign;g.font='600 12px Inter,system-ui,sans-serif';const tw=g.measureText(tx).width,oy=off>0?T+32+offUp++*20:T+ph-12-offDn++*20;
+   g.globalAlpha=.9;g.fillStyle=col;g.fillRect(Lm+pw-tw-12,oy-9,tw+8,18);g.globalAlpha=1;g.fillStyle=col===C.ink?getComputedStyle(document.body).backgroundColor:'#fff';g.textAlign='right';g.fillText(tx,Lm+pw-8,oy);g.font=f0;g.textAlign=a0;continue}
+  const yy=y(v);g.setLineDash(cur?[2,3]:[5,4]);g.strokeStyle=col;g.lineWidth=cur?1:1.2;g.beginPath();g.moveTo(Lm,yy);g.lineTo(Lm+pw,yy);g.stroke();g.setLineDash([]);
   const ly=Math.max(yy,lastY+16);lastY=ly;g.fillStyle=col;g.fillRect(Lm+pw+2,ly-9,Rm-4,17);g.fillStyle=col===C.ink?getComputedStyle(document.body).backgroundColor:'#fff';g.fillText((cur?fp(v,hi):`${lab} ${fp(v,hi)}`).slice(0,W<520?13:18),Lm+pw+5,ly)}
  g.fillStyle=C.acc;g.fillText('EMA20',Lm+6,T+8);g.fillStyle=C.warn;g.fillText('EMA50',Lm+56,T+8);
  { const mk=(D&&D.markets||[]).find(q=>q.sym===st.sel);if(mk){const f0=g.font,a0=g.textAlign;g.font='700 13px Inter,system-ui,sans-serif';g.textAlign='right';const lt=`${mk.name} · ${st.tf}`,lw2=g.measureText(lt).width;g.fillStyle=getComputedStyle(cv.parentElement).backgroundColor;g.globalAlpha=.85;g.fillRect(Lm+pw-lw2-10,T-2,lw2+8,20);g.globalAlpha=1;g.fillStyle=C.ink;g.fillText(lt,Lm+pw-6,T+8);g.font=f0;g.textAlign=a0}} /* which market this chart shows, top right */
@@ -676,7 +679,14 @@ $('#detail').addEventListener('pointermove',e=>{if(e.target.id!=='hov')return;
  if(!drag)onHover(e)});
 $('#detail').addEventListener('pointerup',e=>{if(e.target.id!=='hov'||!drag)return;const wasTap=!drag.moved;drag=null;if(wasTap)onHover(e)});
 $('#detail').addEventListener('pointercancel',()=>{drag=null});
-$('#detail').addEventListener('click',e=>{if(!G)return;const step=Math.max(4,Math.round(G.N/3));if(e.target.id==='panL'){st.off=(st.off||0)+step;drawChart()}else if(e.target.id==='panR'){st.off=Math.max(0,(st.off||0)-step);drawChart()}else if(e.target.id==='panNow'){st.off=0;drawChart()}});
+$('#detail').addEventListener('click',e=>{if(!G)return;const step=Math.max(4,Math.round(G.N/3));if(e.target.id==='panL'){st.off=(st.off||0)+step;drawChart()}else if(e.target.id==='panR'){st.off=Math.max(0,(st.off||0)-step);drawChart()}else if(e.target.id==='panNow'){st.off=0;drawChart()}else if(e.target.id==='zIn'||e.target.id==='zOut')zoomBy(e.target.id==='zIn'?1.5:1/1.5)});
+// chart zoom: + / − buttons, pinch with two fingers, or Ctrl + mouse wheel (trackpad pinch on a computer)
+function zoomBy(f){const z=Math.min(4,Math.max(.25,(st.zoom||1)*f));if(Math.abs(z-(st.zoom||1))<1e-6)return;st.zoom=z;drawChart()}
+const pinch=new Map();let pinch0=null;const pd=()=>{const [a,b]=[...pinch.values()];return Math.hypot(a.x-b.x,a.y-b.y)};
+$('#detail').addEventListener('pointerdown',e=>{if(e.target.id!=='hov')return;pinch.set(e.pointerId,{x:e.clientX,y:e.clientY});if(pinch.size===2){pinch0={d:pd()||1,z:st.zoom||1};drag=null}},true);
+$('#detail').addEventListener('pointermove',e=>{if(!pinch.has(e.pointerId))return;pinch.set(e.pointerId,{x:e.clientX,y:e.clientY});if(pinch.size===2&&pinch0){e.stopImmediatePropagation();const z=Math.min(4,Math.max(.25,pinch0.z*pd()/pinch0.d));if(Math.abs(z-(st.zoom||1))>.02){st.zoom=z;drawChart()}}},true);
+const pinchEnd=e=>{pinch.delete(e.pointerId);if(pinch.size<2)pinch0=null};$('#detail').addEventListener('pointerup',pinchEnd,true);$('#detail').addEventListener('pointercancel',pinchEnd,true);
+$('#detail').addEventListener('wheel',e=>{if(e.target.id!=='hov'||!e.ctrlKey)return;e.preventDefault();zoomBy(e.deltaY<0?1.15:1/1.15)},{passive:false});
 $('#detail').addEventListener('pointerleave',e=>{if(e.target.id==='hov')hideTip()},true);
 $('#bRefresh').onclick=async()=>{$('#bRefresh').disabled=true;try{await api('/api/refresh',{});await load()}catch(e){say(e.message)}finally{$('#bRefresh').disabled=false}};
 document.addEventListener('keydown',e=>{if(e.key==='Escape'){$('#mConfirm').hidden=true;$('#mSet').hidden=true}});
